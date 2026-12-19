@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Pangya Closet</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="manifest" href="app.webmanifest">
+<meta name="theme-color" content="#6c5cff">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="style.css?v=49">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-shirt" viewBox="0 0 24 24"><path d="M8 3 3 6l2 5 2-1v11h10V10l2 1 2-5-5-3a4 4 0 0 1-8 0Z"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 2-.8 2-1.9 0-.5-.2-.9-.5-1.3-.3-.3-.5-.7-.5-1.2 0-1 .9-1.9 2-1.9h2.3A4.7 4.7 0 0 0 21 10c0-3.9-4-7-9-7Z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="10.5" cy="6.8" r="1"/><circle cx="15" cy="7.2" r="1"/></symbol>
+  <symbol id="i-body" viewBox="0 0 24 24"><circle cx="12" cy="4.5" r="2.5"/><path d="M12 8v7m0 0-3 6m3-6 3 6M6 10.5l6-2 6 2"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4Z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+  <symbol id="i-frame" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7Z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+  <symbol id="i-loop" viewBox="0 0 24 24"><path d="M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3m13-3v2a4 4 0 0 1-4 4H4"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></symbol>
+  <symbol id="i-cast" viewBox="0 0 24 24"><path d="M3 8V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6M3 12a8 8 0 0 1 8 8M3 16a4 4 0 0 1 4 4"/><circle cx="3.5" cy="20" r=".6"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/></symbol>
+  <symbol id="i-head" viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 1 14 0v3a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3Z"/><path d="M5 11c3 0 6-2 7-5 1 3 4 5 7 5"/></symbol>
+  <symbol id="i-face" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="10.5" r=".8"/><circle cx="15" cy="10.5" r=".8"/><path d="M9 15c1.6 1.4 4.4 1.4 6 0"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11m0-6.5a1.5 1.5 0 0 1 3 0V11m0-5a1.5 1.5 0 0 1 3 0v6c0 5-3 9-7 9-3 0-4.5-2-6-4.5L3.5 13a1.5 1.5 0 0 1 2.4-1.8L8 13"/></symbol>
+  <symbol id="i-pants" viewBox="0 0 24 24"><path d="M6 3h12l1 18h-5l-2-11-2 11H5Z"/><path d="M6 7h12"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="i-world" viewBox="0 0 24 24"><circle cx="7" cy="6" r="2"/><circle cx="17" cy="6" r="2"/><path d="M7 9v5m-2 7 2-7 2 7m8-12v5m-2 7 2-7 2 7"/><path d="M2 21h20"/><path d="M12 2v2m-1.5 1.5L12 4l1.5 1.5"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><circle cx="12" cy="17" r=".6"/></symbol>
+</svg>
+
+<main id="stage"></main>
+
+<header id="topbar" class="ui">
+  <div class="brand glass"><span class="logo"></span>Pangya <b>Closet</b></div>
+  <nav id="chars" class="glass" aria-label="Personnage">
+    <button id="char-prev" class="step" title="Perso précédent" aria-label="Perso précédent">‹</button>
+    <label class="pick"><span>Perso</span><select id="char"></select></label>
+    <button id="char-next" class="step" title="Perso suivant" aria-label="Perso suivant">›</button>
+  </nav>
+  <div class="glass tools" role="toolbar" aria-label="Tenue">
+    <button id="undo" class="icon" title="Annuler (Ctrl+Z)" aria-label="Annuler" disabled><svg><use href="#i-undo"/></svg></button>
+    <button id="redo" class="icon" title="Rétablir (Ctrl+Y)" aria-label="Rétablir" disabled><svg><use href="#i-redo"/></svg></button>
+    <span class="sep"></span>
+    <button id="random" class="icon" title="Look aléatoire : pièces, couleurs, accessoires, maquillage, silhouette (les pièces verrouillées restent)" aria-label="Look aléatoire"><svg><use href="#i-shuffle"/></svg></button>
+    <button id="reset" class="icon" title="Tenue de base (les pièces verrouillées restent)" aria-label="Tenue de base"><svg><use href="#i-refresh"/></svg></button>
+  </div>
+  <div class="glass tools" role="toolbar" aria-label="Vue">
+    <input id="view" type="hidden" value="full">
+    <div class="seg compact" data-for="view" title="Cadrage (1, 2, 3)">
+      <button data-v="full" class="on">Pied</button>
+      <button data-v="bust">Buste</button>
+      <button data-v="face">Visage</button>
+    </div>
+    <span class="sep"></span>
+    <button id="shot" class="icon" title="Capture PNG" aria-label="Capture PNG"><svg><use href="#i-camera"/></svg></button>
+    <button id="spout" class="icon spout-only" title="Sortie Spout temps réel" aria-label="Sortie Spout"><svg><use href="#i-cast"/></svg></button>
+    <button id="photo" class="icon accent" title="Photo mode (P)" aria-label="Mode photo"><svg><use href="#i-frame"/></svg></button>
+    <button id="help-open" class="icon" title="Raccourcis clavier (?)" aria-label="Raccourcis clavier"><svg><use href="#i-help"/></svg></button>
+  </div>
+</header>
+
+<aside id="panel" class="ui glass">
+  <nav class="rail" role="tablist" aria-label="Parties du corps et réglages" aria-orientation="vertical">
+    <div id="zone-tabs" class="rail-group"></div>
+    <span class="rail-sep" role="presentation"></span>
+    <button class="tab" role="tab" data-tab="world" id="tab-world" aria-controls="pane-world" title="Monde : plusieurs persos dans la scène, éclairage"><svg><use href="#i-world"/></svg><span>Monde</span></button>
+    <button class="tab" role="tab" data-tab="mood" id="tab-mood" aria-controls="pane-mood" title="Ambiance"><svg><use href="#i-sun"/></svg><span>Ambiance</span></button>
+    <button class="tab" role="tab" data-tab="looks" id="tab-looks" aria-controls="pane-looks" title="Mes looks"><svg><use href="#i-heart"/></svg><span>Looks</span></button>
+    <button id="collapse" class="tab foot" title="Replier le panneau (H)" aria-label="Replier le panneau" aria-expanded="true"><svg><use href="#i-chev"/></svg></button>
+  </nav>
+
+  <div class="content">
+    <section class="pane on" data-pane="dress" id="pane-dress" role="tabpanel">
+      <div class="head">
+        <h2 id="zone-title">Ensemble</h2>
+      </div>
+      <label class="search"><svg><use href="#i-search"/></svg><input id="filter" type="search" placeholder="Rechercher dans toute la garde-robe" aria-label="Rechercher un objet"><button id="filter-clear" type="button" class="clear" title="Effacer la recherche" aria-label="Effacer la recherche" hidden><svg><use href="#i-x"/></svg></button></label>
+      <div id="zone-chips" class="chips" role="tablist" aria-label="Emplacements"></div>
+      <div id="zone-body" class="scroll">
+        <div id="sections"></div>
+        <div id="items-head" class="items-head"></div>
+        <div id="items" class="grid"></div>
+      </div>
+    </section>
+
+    <section class="pane" data-pane="world" id="pane-world" role="tabpanel" aria-labelledby="tab-world">
+      <div class="head"><h2>Monde</h2></div>
+      <div class="scroll" id="world-body"></div>
+    </section>
+
+    <section class="pane" data-pane="looks" id="pane-looks" role="tabpanel" aria-labelledby="tab-looks">
+      <div class="head"><h2>Mes looks</h2></div>
+      <p class="hint">Enregistre le perso, sa tenue et toutes ses couleurs. Les looks restent dans ce navigateur.</p>
+      <form id="look-form" class="look-form">
+        <input id="look-name" type="text" maxlength="40" placeholder="Nom du look" autocomplete="off" aria-label="Nom du look">
+        <button type="submit" class="primary">Enregistrer</button>
+      </form>
+      <div class="scroll"><div id="looks" class="grid looks"></div></div>
+    </section>
+
+    <section class="pane" data-pane="mood" id="pane-mood" role="tabpanel" aria-labelledby="tab-mood">
+      <div class="head"><h2>Ambiance</h2></div>
+      <div class="scroll">
+        <h3>Lumière</h3>
+        <input id="light" type="hidden" value="day">
+        <div class="presets" data-for="light">
+          <button data-v="day" class="on"><i style="background:linear-gradient(135deg,#fff6db,#8ec5ff)"></i>Journée</button>
+          <button data-v="golden"><i style="background:linear-gradient(135deg,#ffd08a,#ff7a59)"></i>Golden hour</button>
+          <button data-v="studio"><i style="background:linear-gradient(135deg,#ffffff,#9aa3b5)"></i>Studio</button>
+          <button data-v="backlight"><i style="background:linear-gradient(135deg,#fff,#3b4a6b)"></i>Contre-jour</button>
+          <button data-v="night"><i style="background:linear-gradient(135deg,#7b8cff,#151a3a)"></i>Nuit</button>
+          <button data-v="neon"><i style="background:linear-gradient(135deg,#ff3ec9,#25e6ff)"></i>Néon</button>
+        </div>
+
+        <h3>Effets</h3>
+        <div id="fx"></div>
+
+        <h3>Rendu</h3>
+        <input id="style" type="hidden" value="game">
+        <div class="seg" data-for="style">
+          <button data-v="game" class="on">Jeu</button>
+          <button data-v="toon">Toon</button>
+          <button data-v="flat">Plat</button>
+        </div>
+
+        <h3>Décor</h3>
+        <input id="bg" type="hidden" value="sky">
+        <div class="swatches" data-for="bg">
+          <button data-v="sky" class="on" title="Ciel de green" aria-label="Ciel de green" style="background:linear-gradient(#5fa8f0,#d9efff 68%,#6fbf4a 68%)"></button>
+          <button data-v="#f3f4f8" title="Gris clair" aria-label="Gris clair" style="background:#f3f4f8"></button>
+          <button data-v="#ffffff" title="Blanc" aria-label="Blanc" style="background:#fff"></button>
+          <button data-v="#ffe3ec" title="Rose" aria-label="Rose" style="background:#ffe3ec"></button>
+          <button data-v="studio" title="Studio sombre" aria-label="Studio sombre" style="background:linear-gradient(#4a4f59,#23262c)"></button>
+          <button data-v="#0b0d17" title="Noir" aria-label="Noir" style="background:#0b0d17"></button>
+          <button data-v="#00ff00" title="Fond vert" aria-label="Fond vert" style="background:#00ff00"></button>
+          <button data-v="transparent" title="Transparent" aria-label="Transparent" class="checker"></button>
+        </div>
+        <label class="switch"><input id="shadow" type="checkbox" checked><span></span>Ombre au sol</label>
+
+        <h3>Caméra</h3>
+        <label class="switch"><input id="auto-frame" type="checkbox" checked><span></span>Cadrer la partie du corps choisie</label>
+
+        <h3>Capture</h3>
+        <input id="scale" type="hidden" value="2">
+        <div class="seg" data-for="scale">
+          <button data-v="1">x1</button>
+          <button data-v="2" class="on">x2</button>
+          <button data-v="4">x4</button>
+        </div>
+
+        <h3>Performances</h3>
+        <input id="perf" type="hidden" value="balanced">
+        <div class="seg" data-for="perf" title="Charge de la carte graphique">
+          <button data-v="quality">Qualité</button>
+          <button data-v="balanced" class="on">Équilibré</button>
+          <button data-v="light">Léger</button>
+        </div>
+        <p id="perf-hint" class="hint"></p>
+        <p id="spout-stats" class="hint"></p>
+
+        <div class="spout-only">
+          <h3>Sortie Spout</h3>
+          <label class="switch"><input id="spout-on" type="checkbox"><span></span>Envoyer en temps réel</label>
+          <input id="spout-size" type="hidden" value="1920x1080">
+          <div class="seg" data-for="spout-size" title="Taille de l'image Spout">
+            <button data-v="1280x720">720p</button>
+            <button data-v="1920x1080" class="on">1080p</button>
+            <button data-v="1080x1920">Vertical</button>
+            <button data-v="1080x1080">Carré</button>
+          </div>
+          <input id="spout-fps" type="hidden" value="30">
+          <div class="seg" data-for="spout-fps" title="Images par seconde">
+            <button data-v="30" class="on">30 i/s</button>
+            <button data-v="60">60 i/s</button>
+          </div>
+          <input id="spout-screen" type="hidden" value="reduced">
+          <div class="seg" data-for="spout-screen" title="Ce que l'écran affiche pendant la sortie Spout">
+            <button data-v="full">Écran complet</button>
+            <button data-v="reduced" class="on">Écran 30 i/s</button>
+            <button data-v="mirror">Aperçu Spout</button>
+          </div>
+          <p class="hint">Fond « Transparent » = canal alpha dans Spout. « Aperçu Spout » : l'écran montre l'image envoyée, la scène n'est calculée qu'une fois.</p>
+          <button id="server-restart" class="pill" title="Relance tools/serve.py et le sender Spout">Redémarrer le serveur</button>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div id="grip" class="grip" role="separator" aria-orientation="vertical" aria-label="Largeur du panneau" tabindex="0" title="Glisser pour élargir ou réduire le panneau"></div>
+</aside>
+
+<footer id="dock" class="ui glass">
+  <button id="play" class="icon accent" title="Pause (Espace)" aria-label="Lecture ou pause"><svg><use href="#i-pause"/></svg></button>
+  <select id="anim" disabled aria-label="Animation"><option>Chargement…</option></select>
+  <span id="time" class="time">0.0 s</span>
+  <input id="scrub" type="range" min="0" max="1" step="0.001" value="0" title="Image" aria-label="Position dans l'animation">
+  <label class="speed" title="Vitesse">
+    <input id="speed" type="range" min="0.1" max="2" step="0.1" value="1" aria-label="Vitesse"><output id="speedv">1×</output>
+  </label>
+  <label class="toggle" title="Boucle"><input id="loop" type="checkbox" checked aria-label="Boucle"><svg><use href="#i-loop"/></svg></label>
+</footer>
+
+<div id="keys" class="ui">← → objet · ↑ ↓ emplacement · [ ] partie du corps · Ctrl+Z annuler · H panneau · ? aide</div>
+<div id="status" class="toast glass" role="status" aria-live="polite"><span></span><button type="button" hidden></button></div>
+
+<div id="help" class="glass" role="dialog" aria-modal="true" aria-labelledby="help-t" hidden>
+  <div class="head"><h2 id="help-t">Raccourcis clavier</h2><button id="help-close" class="icon small" title="Fermer (Échap)" aria-label="Fermer"><svg><use href="#i-x"/></svg></button></div>
+  <dl>
+    <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Objet précédent / suivant de l'emplacement</dd>
+    <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Emplacement précédent / suivant</dd>
+    <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Partie du corps précédente / suivante</dd>
+    <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>Annuler</dd>
+    <dt><kbd>Ctrl</kbd> <kbd>Y</kbd></dt><dd>Rétablir (aussi <kbd>Ctrl</kbd> <kbd>Maj</kbd> <kbd>Z</kbd>)</dd>
+    <dt><kbd>Espace</kbd></dt><dd>Lecture / pause de l'animation</dd>
+    <dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Cadrage pied, buste, visage</dd>
+    <dt><kbd>H</kbd></dt><dd>Replier / déplier le panneau</dd>
+    <dt><kbd>P</kbd></dt><dd>Mode photo (<kbd>Échap</kbd> pour sortir)</dd>
+    <dt><kbd>N</kbd></dt><dd>Ajouter le perso à la scène (onglet Monde)</dd>
+    <dt><kbd>/</kbd></dt><dd>Rechercher dans la garde-robe</dd>
+    <dt><kbd>?</kbd></dt><dd>Cette aide</dd>
+  </dl>
+  <p class="hint">Dans une grille d'objets, les flèches déplacent le focus, <kbd>Entrée</kbd> équipe l'objet.</p>
+</div>
+
+<div id="photobar" class="glass">
+  <button id="photo-shot" class="pill accent"><svg><use href="#i-camera"/></svg>Capture</button>
+  <button id="photo-exit" class="pill"><svg><use href="#i-x"/></svg>Quitter</button>
+</div>
+<script type="module" src="boot.js?v=106"></script>
+</body>
+</html>

@@ -1,0 +1,45 @@
+{
+  "name": "pangya-closet",
+  "productName": "Pangya Closet",
+  "version": "1.0.0",
+  "description": "Habille les personnages de PangYa avec le client du jeu, téléchargé par l'app.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "python ../tools/build_app.py && electron .",
+    "dist": "python ../tools/build_app.py && electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "local.pangya.closet",
+    "productName": "Pangya Closet",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "web/**/*"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "web/viewer/app.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Pangya Closet",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    }
+  },
+  "allowScripts": {
+    "electron-winstaller@5.4.0": true
+  }
+}

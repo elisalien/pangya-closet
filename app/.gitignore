@@ -1,0 +1,5 @@
+node_modules/
+dist/
+web/viewer/*
+!web/viewer/boot.js
+web/i18n/items.fr.json

@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Pangya Closet</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Habille les personnages de PangYa avec ton propre client du jeu, dans le navigateur.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+  :root { --ink: #141826; --muted: #687084; --hair: rgba(20,24,38,.08); --accent: #6c5cff; --accent-2: #ff6fae;
+    --grad: linear-gradient(135deg, var(--accent), var(--accent-2)); --r: 18px; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; font: 500 15px/1.55 Inter, system-ui, sans-serif; color: var(--ink);
+    background: radial-gradient(1200px 600px at 20% -10%, #ffe1f0 0, transparent 60%), radial-gradient(900px 600px at 110% 10%, #dcd8ff 0, transparent 55%), #eef1f7;
+    display: grid; place-items: start center; padding: 48px 18px; -webkit-font-smoothing: antialiased; }
+  main { width: min(640px, 100%); }
+  h1 { font-size: 40px; line-height: 1.1; margin: 0 0 6px; letter-spacing: -.02em; }
+  h1 span { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lead { color: var(--muted); margin: 0 0 28px; font-size: 17px; }
+  .card { background: rgba(255,255,255,.7); border: 1px solid rgba(255,255,255,.8); border-radius: var(--r); padding: 22px 24px;
+    box-shadow: 0 12px 40px rgba(18,22,40,.10), 0 2px 8px rgba(18,22,40,.05); margin-bottom: 16px; }
+  h2 { font-size: 15px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  ol { margin: 0; padding-left: 20px; } li { margin: 6px 0; }
+  code { font: 500 13px ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--hair); padding: 1px 6px; border-radius: 6px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  button, label.btn { font: 600 14px Inter, system-ui, sans-serif; border: 0; border-radius: 12px; padding: 11px 18px; cursor: pointer;
+    background: #fff; color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair); transition: transform .1s, box-shadow .15s; }
+  button:hover, label.btn:hover { box-shadow: inset 0 0 0 1px rgba(108,92,255,.4); }
+  button:active, label.btn:active { transform: scale(.98); }
+  .primary { background: var(--grad); color: #fff; box-shadow: 0 6px 18px rgba(108,92,255,.35); }
+  .primary:hover { box-shadow: 0 8px 22px rgba(108,92,255,.45); }
+  button:disabled { opacity: .5; cursor: default; }
+  input[type=file] { display: none; }
+  .bar { height: 10px; background: var(--hair); border-radius: 99px; overflow: hidden; margin: 12px 0 8px; }
+  .bar div { height: 100%; width: 0; background: var(--grad); transition: width .2s; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .err { color: #c0264b; font-weight: 600; }
+  .ok { color: #1c8a55; font-weight: 600; }
+  [hidden] { display: none !important; }
+  footer { color: var(--muted); font-size: 12px; margin-top: 24px; }
+</style>
+</head>
+<body>
+<main>
+  <h1><span>Pangya Closet</span></h1>
+  <p class="lead">Habille les personnages de PangYa, joue leurs animations et prends des photos. Tout se passe dans ton navigateur, avec les fichiers de ton propre client du jeu.</p>
+
+  <section class="card" id="ready" hidden>
+    <h2>Prêt</h2>
+    <p id="readyText"></p>
+    <div class="row">
+      <button class="primary" id="open">Ouvrir le Closet</button>
+      <button id="reimport">Réimporter</button>
+      <button id="wipe">Effacer les données</button>
+    </div>
+  </section>
+
+  <section class="card" id="importCard">
+    <h2>Importer ton client</h2>
+    <ol>
+      <li>Il te faut le client PC japonais de PangYa, version 987 : le fichier <code>PangYa_Client_JP_987.zip</code> ou le dossier du jeu installé.</li>
+      <li>Choisis-le ci-dessous. Le site lit seulement les fichiers <code>ProjectG8xx</code> / <code>ProjectG9xx .pak</code> et en extrait les personnages, les tenues et les animations.</li>
+      <li>Les fichiers restent sur ton ordinateur : rien n'est envoyé sur internet. L'import prend quelques minutes et occupe environ 1,6 Go dans le stockage du navigateur.</li>
+    </ol>
+    <div class="row">
+      <label class="btn primary">Choisir le zip du client<input type="file" id="pickZip" accept=".zip"></label>
+      <label class="btn">Choisir le dossier du jeu<input type="file" id="pickDir" webkitdirectory></label>
+      <label class="btn">Choisir les fichiers .pak<input type="file" id="pickPak" accept=".pak" multiple></label>
+    </div>
+    <div id="run" hidden>
+      <div class="bar"><div id="fill"></div></div>
+      <div id="status" class="muted"></div>
+    </div>
+    <p id="msg"></p>
+  </section>
+
+  <section class="card">
+    <h2>Navigateur</h2>
+    <p class="muted" style="margin:0">Chrome, Edge ou Firefox récents sur ordinateur. Safari 17 ou plus récent devrait fonctionner aussi. La navigation privée n'est pas prise en charge (le stockage y est effacé ou limité).</p>
+  </section>
+
+  <footer>PangYa est une marque de Ntreev Soft. Projet de fan non officiel : aucun fichier du jeu n'est hébergé ici.</footer>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => (n / 1e9).toFixed(2).replace('.', ',') + ' Go';
+const swReady = 'serviceWorker' in navigator
+  ? navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready)
+  : Promise.reject(new Error('service workers indisponibles'));
+
+async function status() {
+  try {
+    const root = await navigator.storage.getDirectory();
+    const idx = JSON.parse(await (await (await root.getFileHandle('index.json')).getFile()).text());
+    $('readyText').textContent = `Client importé le ${new Date(idx.created).toLocaleString('fr-FR')} (${fmt(idx.size)} dans le navigateur).`;
+    $('ready').hidden = false;
+    $('importCard').hidden = true;
+  } catch (e) {
+    $('ready').hidden = true;
+    $('importCard').hidden = false;
+  }
+}
+
+function check() {
+  if (!window.isSecureContext) return 'Ouvre le site en https (ou sur localhost).';
+  if (!('serviceWorker' in navigator) || !navigator.storage?.getDirectory) return 'Ce navigateur ne gère pas le stockage nécessaire. Utilise Chrome, Edge ou Firefox récent.';
+  return null;
+}
+
+async function start(files) {
+  const bad = check();
+  if (bad) { $('msg').innerHTML = `<span class="err">${bad}</span>`; return; }
+  files = [...files];
+  if (!files.length) return;
+  try { await navigator.storage.persist(); } catch (e) { /* optional */ }
+  const est = await navigator.storage.estimate().catch(() => null);
+  if (est && est.quota - est.usage < 3.2e9) {
+    $('msg').innerHTML = `<span class="err">Pas assez d'espace disponible pour le navigateur (${fmt(est.quota - est.usage)} libres, il faut environ 3 Go pendant l'import).</span>`;
+    return;
+  }
+  document.querySelectorAll('input[type=file]').forEach((i) => (i.disabled = true));
+  $('run').hidden = false; $('msg').textContent = '';
+  const t0 = Date.now();
+  const w = new Worker('import-worker.js');
+  const weight = { extract: [0, 0.8], icons: [0.8, 0.12], manifest: [0.92, 0.01], masks: [0.93, 0.07] };
+  w.onmessage = async (e) => {
+    const m = e.data;
+    if (m.type === 'progress') {
+      const [a, b] = weight[m.phase];
+      $('fill').style.width = ((a + b * (m.total ? m.done / m.total : 0)) * 100).toFixed(1) + '%';
+      $('status').textContent = m.text;
+    } else if (m.type === 'done') {
+      w.terminate();
+      $('fill').style.width = '100%';
+      $('status').textContent = '';
+      (await swReady.catch(() => null))?.active?.postMessage('reset');
+      $('msg').innerHTML = `<span class="ok">Import terminé en ${Math.round((Date.now() - t0) / 1000)} s : ${m.characters} personnages, ${m.items} objets.</span>`;
+      document.querySelectorAll('input[type=file]').forEach((i) => { i.disabled = false; i.value = ''; });
+      await status();
+    } else if (m.type === 'error') {
+      w.terminate();
+      $('msg').innerHTML = `<span class="err">${m.text}</span>`;
+      document.querySelectorAll('input[type=file]').forEach((i) => { i.disabled = false; i.value = ''; });
+    }
+  };
+  w.onerror = (e) => { $('msg').innerHTML = `<span class="err">Erreur : ${e.message}</span>`; };
+  w.postMessage({ files });
+}
+
+for (const id of ['pickZip', 'pickDir', 'pickPak']) $(id).onchange = (e) => start(e.target.files);
+$('open').onclick = () => { location.href = 'viewer/'; };
+$('reimport').onclick = () => { $('importCard').hidden = false; $('importCard').scrollIntoView({ behavior: 'smooth' }); };
+$('wipe').onclick = async () => {
+  if (!confirm('Effacer le client importé de ce navigateur ? Il faudra le réimporter pour utiliser le Closet.')) return;
+  const root = await navigator.storage.getDirectory();
+  await root.removeEntry('index.json').catch(() => {});
+  for await (const n of root.keys()) if (/^store.*\.bin$|^pak\.tmp$/.test(n)) await root.removeEntry(n).catch(() => {});
+  (await swReady.catch(() => null))?.active?.postMessage('reset');
+  await status();
+};
+const bad = check();
+if (bad) $('msg').innerHTML = `<span class="err">${bad}</span>`; else status();
+</script>
+</body>
+</html>

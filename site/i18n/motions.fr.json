@@ -1,0 +1,1046 @@
+{
+ "1등모션": {
+  "fr": "1re place",
+  "group": "Victoire et classement"
+ },
+ "1등모션02": {
+  "fr": "1re place 2",
+  "group": "Victoire et classement"
+ },
+ "1등모션02끝": {
+  "fr": "1re place 2 (fin)",
+  "group": "Victoire et classement"
+ },
+ "1등모션끝": {
+  "fr": "1re place (fin)",
+  "group": "Victoire et classement"
+ },
+ "2등모션": {
+  "fr": "2e place",
+  "group": "Victoire et classement"
+ },
+ "2등모션2": {
+  "fr": "2e place 2",
+  "group": "Victoire et classement"
+ },
+ "2등모션2끝": {
+  "fr": "2e place 2 (fin)",
+  "group": "Victoire et classement"
+ },
+ "2등모션끝": {
+  "fr": "2e place (fin)",
+  "group": "Victoire et classement"
+ },
+ "3등모션": {
+  "fr": "3e place",
+  "group": "Victoire et classement"
+ },
+ "3등모션끝": {
+  "fr": "3e place (fin)",
+  "group": "Victoire et classement"
+ },
+ "E_killerwhale01": {
+  "fr": "Orque 1",
+  "group": "Autres"
+ },
+ "E_killerwhale01끝": {
+  "fr": "Orque 1 (fin)",
+  "group": "Autres"
+ },
+ "E_killerwhale02": {
+  "fr": "Orque 2",
+  "group": "Autres"
+ },
+ "E_killerwhale02끝": {
+  "fr": "Orque 2 (fin)",
+  "group": "Autres"
+ },
+ "chat_sp1": {
+  "fr": "Spécial 1",
+  "group": "Émotes lobby"
+ },
+ "chat_sp2": {
+  "fr": "Spécial 2",
+  "group": "Émotes lobby"
+ },
+ "chat_걷기": {
+  "fr": "Marche",
+  "group": "Déplacements"
+ },
+ "chat_기쁨": {
+  "fr": "Joie",
+  "group": "Émotes lobby"
+ },
+ "chat_기쁨끝": {
+  "fr": "Joie (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_기지개": {
+  "fr": "Étirement",
+  "group": "Émotes lobby"
+ },
+ "chat_기지개끝": {
+  "fr": "Étirement (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_나이스": {
+  "fr": "Nice !",
+  "group": "Émotes lobby"
+ },
+ "chat_나이스끝": {
+  "fr": "Nice ! (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_날기": {
+  "fr": "Vol",
+  "group": "Déplacements"
+ },
+ "chat_날기2": {
+  "fr": "Vol 2",
+  "group": "Déplacements"
+ },
+ "chat_날기2끝": {
+  "fr": "Vol 2 (fin)",
+  "group": "Déplacements"
+ },
+ "chat_날기끝": {
+  "fr": "Vol (fin)",
+  "group": "Déplacements"
+ },
+ "chat_놀람": {
+  "fr": "Surprise",
+  "group": "Émotes lobby"
+ },
+ "chat_놀람끝": {
+  "fr": "Surprise (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_눕기": {
+  "fr": "Allongé",
+  "group": "Poses"
+ },
+ "chat_달리기": {
+  "fr": "Course",
+  "group": "Déplacements"
+ },
+ "chat_댄스": {
+  "fr": "Danse",
+  "group": "Danses"
+ },
+ "chat_댄스끝": {
+  "fr": "Danse (fin)",
+  "group": "Danses"
+ },
+ "chat_도발": {
+  "fr": "Provocation",
+  "group": "Émotes lobby"
+ },
+ "chat_도발끝": {
+  "fr": "Provocation (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_때리기": {
+  "fr": "Frapper",
+  "group": "Émotes lobby"
+ },
+ "chat_때리기끝": {
+  "fr": "Frapper (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_만세": {
+  "fr": "Hourra",
+  "group": "Émotes lobby"
+ },
+ "chat_만세끝": {
+  "fr": "Hourra (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_맞기": {
+  "fr": "Se faire frapper",
+  "group": "Émotes lobby"
+ },
+ "chat_맞기끝": {
+  "fr": "Se faire frapper (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_머쓱": {
+  "fr": "Gêné",
+  "group": "Émotes lobby"
+ },
+ "chat_머쓱끝": {
+  "fr": "Gêné (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_메롱": {
+  "fr": "Tire la langue",
+  "group": "Émotes lobby"
+ },
+ "chat_메롱끝": {
+  "fr": "Tire la langue (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_박수": {
+  "fr": "Applaudissements",
+  "group": "Émotes lobby"
+ },
+ "chat_박수끝": {
+  "fr": "Applaudissements (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_부끄": {
+  "fr": "Timide",
+  "group": "Émotes lobby"
+ },
+ "chat_부끄끝": {
+  "fr": "Timide (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_분노": {
+  "fr": "Rage",
+  "group": "Émotes lobby"
+ },
+ "chat_분노끝": {
+  "fr": "Rage (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_브이": {
+  "fr": "Signe V",
+  "group": "Émotes lobby"
+ },
+ "chat_브이끝": {
+  "fr": "Signe V (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_비웃기": {
+  "fr": "Ricanement",
+  "group": "Émotes lobby"
+ },
+ "chat_비웃기끝": {
+  "fr": "Ricanement (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_비틀": {
+  "fr": "Chancelle",
+  "group": "Émotes lobby"
+ },
+ "chat_비틀끝": {
+  "fr": "Chancelle (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_삐짐": {
+  "fr": "Boudeur",
+  "group": "Émotes lobby"
+ },
+ "chat_삐짐끝": {
+  "fr": "Boudeur (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_슬픔": {
+  "fr": "Tristesse",
+  "group": "Émotes lobby"
+ },
+ "chat_슬픔끝": {
+  "fr": "Tristesse (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_신발": {
+  "fr": "Chaussure",
+  "group": "Émotes lobby"
+ },
+ "chat_신발끝": {
+  "fr": "Chaussure (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_실망": {
+  "fr": "Déception",
+  "group": "Émotes lobby"
+ },
+ "chat_실망끝": {
+  "fr": "Déception (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_싫어": {
+  "fr": "Refus",
+  "group": "Émotes lobby"
+ },
+ "chat_싫어끝": {
+  "fr": "Refus (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_아이템댄스": {
+  "fr": "Danse d'objet",
+  "group": "Danses"
+ },
+ "chat_아이템댄스끝": {
+  "fr": "Danse d'objet (fin)",
+  "group": "Danses"
+ },
+ "chat_안녕": {
+  "fr": "Au revoir",
+  "group": "Émotes lobby"
+ },
+ "chat_안녕끝": {
+  "fr": "Au revoir (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_앉기": {
+  "fr": "Assis",
+  "group": "Poses"
+ },
+ "chat_엉엉": {
+  "fr": "Pleurs",
+  "group": "Émotes lobby"
+ },
+ "chat_엉엉끝": {
+  "fr": "Pleurs (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_인사": {
+  "fr": "Salutation",
+  "group": "Émotes lobby"
+ },
+ "chat_인사끝": {
+  "fr": "Salutation (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_좌절": {
+  "fr": "Abattement",
+  "group": "Émotes lobby"
+ },
+ "chat_좌절끝": {
+  "fr": "Abattement (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_주의": {
+  "fr": "Attention",
+  "group": "Émotes lobby"
+ },
+ "chat_주의끝": {
+  "fr": "Attention (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_쯔쯔": {
+  "fr": "Désapprobation",
+  "group": "Émotes lobby"
+ },
+ "chat_쯔쯔끝": {
+  "fr": "Désapprobation (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_차인": {
+  "fr": "Rejeté",
+  "group": "Émotes lobby"
+ },
+ "chat_차인끝": {
+  "fr": "Rejeté (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_춤": {
+  "fr": "Danse libre",
+  "group": "Danses"
+ },
+ "chat_춤끝": {
+  "fr": "Danse libre (fin)",
+  "group": "Danses"
+ },
+ "chat_키스": {
+  "fr": "Bisou",
+  "group": "Émotes lobby"
+ },
+ "chat_키스끝": {
+  "fr": "Bisou (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_토끼": {
+  "fr": "Lapin",
+  "group": "Émotes lobby"
+ },
+ "chat_토끼끝": {
+  "fr": "Lapin (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_파이팅": {
+  "fr": "Courage !",
+  "group": "Émotes lobby"
+ },
+ "chat_파이팅끝": {
+  "fr": "Courage ! (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_하이": {
+  "fr": "Salut",
+  "group": "Émotes lobby"
+ },
+ "chat_하이끝": {
+  "fr": "Salut (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_하트": {
+  "fr": "Cœur",
+  "group": "Émotes lobby"
+ },
+ "chat_하트끝": {
+  "fr": "Cœur (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_하품": {
+  "fr": "Bâillement",
+  "group": "Émotes lobby"
+ },
+ "chat_하품끝": {
+  "fr": "Bâillement (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_한심": {
+  "fr": "Pitoyable",
+  "group": "Émotes lobby"
+ },
+ "chat_한심끝": {
+  "fr": "Pitoyable (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_호호": {
+  "fr": "Rire",
+  "group": "Émotes lobby"
+ },
+ "chat_호호끝": {
+  "fr": "Rire (fin)",
+  "group": "Émotes lobby"
+ },
+ "chat_화남": {
+  "fr": "Énervé",
+  "group": "Émotes lobby"
+ },
+ "chat_화남끝": {
+  "fr": "Énervé (fin)",
+  "group": "Émotes lobby"
+ },
+ "h_intro": {
+  "fr": "Intro",
+  "group": "Entrées"
+ },
+ "권총등장모션_item": {
+  "fr": "Entrée pistolet",
+  "group": "Entrées"
+ },
+ "권총알바홀인승리포즈_item": {
+  "fr": "Victoire albatros (pistolet)",
+  "group": "Victoire et classement"
+ },
+ "권총알바홀인승리포즈_item끝": {
+  "fr": "Victoire albatros (pistolet) (fin)",
+  "group": "Victoire et classement"
+ },
+ "그랑프리박수": {
+  "fr": "Applaudissements Grand Prix",
+  "group": "Victoire et classement"
+ },
+ "기본자세": {
+  "fr": "Pose de base",
+  "group": "Poses"
+ },
+ "꽃등장모션_item": {
+  "fr": "Entrée fleur",
+  "group": "Entrées"
+ },
+ "꽃알바홀인승리포즈_item": {
+  "fr": "Victoire albatros (fleur)",
+  "group": "Victoire et classement"
+ },
+ "꽃알바홀인승리포즈_item끝": {
+  "fr": "Victoire albatros (fleur) (fin)",
+  "group": "Victoire et classement"
+ },
+ "날개등장모션_item": {
+  "fr": "Entrée ailes",
+  "group": "Entrées"
+ },
+ "날개알바홀인승리포즈_item": {
+  "fr": "Victoire albatros (ailes)",
+  "group": "Victoire et classement"
+ },
+ "날개알바홀인승리포즈_item끝": {
+  "fr": "Victoire albatros (ailes) (fin)",
+  "group": "Victoire et classement"
+ },
+ "더블보기실망포즈": {
+  "fr": "Déception double bogey",
+  "group": "Réactions de jeu"
+ },
+ "더블보기실망포즈끝": {
+  "fr": "Déception double bogey (fin)",
+  "group": "Réactions de jeu"
+ },
+ "드래곤등장모션_item": {
+  "fr": "Entrée dragon",
+  "group": "Entrées"
+ },
+ "드래곤알바홀인승리포즈_item": {
+  "fr": "Victoire albatros (dragon)",
+  "group": "Victoire et classement"
+ },
+ "드래곤알바홀인승리포즈_item끝": {
+  "fr": "Victoire albatros (dragon) (fin)",
+  "group": "Victoire et classement"
+ },
+ "등장모션": {
+  "fr": "Entrée",
+  "group": "Entrées"
+ },
+ "마왕등장모션_item": {
+  "fr": "Entrée seigneur démon",
+  "group": "Entrées"
+ },
+ "마왕알바홀인승리포즈_item": {
+  "fr": "Victoire albatros (seigneur démon)",
+  "group": "Victoire et classement"
+ },
+ "마왕알바홀인승리포즈_item끝": {
+  "fr": "Victoire albatros (seigneur démon) (fin)",
+  "group": "Victoire et classement"
+ },
+ "바이크등장모션_item": {
+  "fr": "Entrée moto",
+  "group": "Entrées"
+ },
+ "바이크알바홀인승리포즈_item": {
+  "fr": "Victoire albatros (moto)",
+  "group": "Victoire et classement"
+ },
+ "바이크알바홀인승리포즈_item끝": {
+  "fr": "Victoire albatros (moto) (fin)",
+  "group": "Victoire et classement"
+ },
+ "버디승리포즈": {
+  "fr": "Victoire birdie",
+  "group": "Victoire et classement"
+ },
+ "버디승리포즈끝": {
+  "fr": "Victoire birdie (fin)",
+  "group": "Victoire et classement"
+ },
+ "보기실격실망포즈": {
+  "fr": "Déception bogey / disqualification",
+  "group": "Réactions de jeu"
+ },
+ "보기실격실망포즈끝": {
+  "fr": "Déception bogey / disqualification (fin)",
+  "group": "Réactions de jeu"
+ },
+ "보드등장모션_item": {
+  "fr": "Entrée planche",
+  "group": "Entrées"
+ },
+ "보드알바모션_item": {
+  "fr": "Albatros (planche)",
+  "group": "Victoire et classement"
+ },
+ "보드알바모션_item_끝": {
+  "fr": "Albatros (planche) (fin)",
+  "group": "Victoire et classement"
+ },
+ "보드알바홀인승리포즈_item": {
+  "fr": "Victoire albatros (planche)",
+  "group": "Victoire et classement"
+ },
+ "보드알바홀인승리포즈_item끝": {
+  "fr": "Victoire albatros (planche) (fin)",
+  "group": "Victoire et classement"
+ },
+ "샌드웻지샷": {
+  "fr": "Tir au sand wedge",
+  "group": "Swings et putts"
+ },
+ "샌드웻지샷게걸음": {
+  "fr": "Tir au sand wedge (pas chassés)",
+  "group": "Swings et putts"
+ },
+ "샌드웻지샷게걸음파워": {
+  "fr": "Tir au sand wedge (pas chassés, puissance)",
+  "group": "Swings et putts"
+ },
+ "샌드웻지샷끝": {
+  "fr": "Tir au sand wedge (fin)",
+  "group": "Swings et putts"
+ },
+ "샌드웻지샷디폴트": {
+  "fr": "Tir au sand wedge (défaut)",
+  "group": "Swings et putts"
+ },
+ "샌드웻지샷준비": {
+  "fr": "Tir au sand wedge (préparation)",
+  "group": "Swings et putts"
+ },
+ "샌드웻지샷파워": {
+  "fr": "Tir au sand wedge (puissance)",
+  "group": "Swings et putts"
+ },
+ "샌드웻지샷파워2": {
+  "fr": "Tir au sand wedge (puissance 2)",
+  "group": "Swings et putts"
+ },
+ "샌드웻지샷파워2끝": {
+  "fr": "Tir au sand wedge (puissance 2) (fin)",
+  "group": "Swings et putts"
+ },
+ "샌드웻지샷파워2준비": {
+  "fr": "Tir au sand wedge (puissance 2, préparation)",
+  "group": "Swings et putts"
+ },
+ "샌드웻지샷파워2준비끝": {
+  "fr": "Tir au sand wedge (puissance 2, préparation) (fin)",
+  "group": "Swings et putts"
+ },
+ "샌드웻지샷파워끝": {
+  "fr": "Tir au sand wedge (puissance) (fin)",
+  "group": "Swings et putts"
+ },
+ "샌드웻지샷파워준비": {
+  "fr": "Tir au sand wedge (puissance, préparation)",
+  "group": "Swings et putts"
+ },
+ "샌드웻지샷파워준비끝": {
+  "fr": "Tir au sand wedge (puissance, préparation) (fin)",
+  "group": "Swings et putts"
+ },
+ "세이브파승리포즈": {
+  "fr": "Victoire par sauvé",
+  "group": "Victoire et classement"
+ },
+ "세이브파승리포즈02": {
+  "fr": "Victoire par sauvé 3",
+  "group": "Victoire et classement"
+ },
+ "세이브파승리포즈02끝": {
+  "fr": "Victoire par sauvé 3 (fin)",
+  "group": "Victoire et classement"
+ },
+ "세이브파승리포즈2": {
+  "fr": "Victoire par sauvé 2",
+  "group": "Victoire et classement"
+ },
+ "세이브파승리포즈2끝": {
+  "fr": "Victoire par sauvé 2 (fin)",
+  "group": "Victoire et classement"
+ },
+ "세이브파승리포즈끝": {
+  "fr": "Victoire par sauvé (fin)",
+  "group": "Victoire et classement"
+ },
+ "스포츠카등장모션_item": {
+  "fr": "Entrée voiture de sport",
+  "group": "Entrées"
+ },
+ "스포츠카알바홀인승리모션_item": {
+  "fr": "Victoire albatros (voiture de sport)",
+  "group": "Victoire et classement"
+ },
+ "스포츠카알바홀인승리모션_item끝": {
+  "fr": "Victoire albatros (voiture de sport) (fin)",
+  "group": "Victoire et classement"
+ },
+ "아이언샷": {
+  "fr": "Tir au fer",
+  "group": "Swings et putts"
+ },
+ "아이언샷게걸음": {
+  "fr": "Tir au fer (pas chassés)",
+  "group": "Swings et putts"
+ },
+ "아이언샷게걸음파워": {
+  "fr": "Tir au fer (pas chassés, puissance)",
+  "group": "Swings et putts"
+ },
+ "아이언샷게걸음파워2": {
+  "fr": "Tir au fer (pas chassés, puissance 2)",
+  "group": "Swings et putts"
+ },
+ "아이언샷끝": {
+  "fr": "Tir au fer (fin)",
+  "group": "Swings et putts"
+ },
+ "아이언샷늦은헛스윙": {
+  "fr": "Tir au fer (swing à vide tardif)",
+  "group": "Swings et putts"
+ },
+ "아이언샷늦은헛스윙끝": {
+  "fr": "Tir au fer (swing à vide tardif) (fin)",
+  "group": "Swings et putts"
+ },
+ "아이언샷디폴트": {
+  "fr": "Tir au fer (défaut)",
+  "group": "Swings et putts"
+ },
+ "아이언샷빠른헛스윙": {
+  "fr": "Tir au fer (swing à vide rapide)",
+  "group": "Swings et putts"
+ },
+ "아이언샷빠른헛스윙끝": {
+  "fr": "Tir au fer (swing à vide rapide) (fin)",
+  "group": "Swings et putts"
+ },
+ "아이언샷준비": {
+  "fr": "Tir au fer (préparation)",
+  "group": "Swings et putts"
+ },
+ "아이언샷파워": {
+  "fr": "Tir au fer (puissance)",
+  "group": "Swings et putts"
+ },
+ "아이언샷파워2": {
+  "fr": "Tir au fer (puissance 2)",
+  "group": "Swings et putts"
+ },
+ "아이언샷파워2끝": {
+  "fr": "Tir au fer (puissance 2) (fin)",
+  "group": "Swings et putts"
+ },
+ "아이언샷파워2준비": {
+  "fr": "Tir au fer (puissance 2, préparation)",
+  "group": "Swings et putts"
+ },
+ "아이언샷파워2준비끝": {
+  "fr": "Tir au fer (puissance 2, préparation) (fin)",
+  "group": "Swings et putts"
+ },
+ "아이언샷파워끝": {
+  "fr": "Tir au fer (puissance) (fin)",
+  "group": "Swings et putts"
+ },
+ "아이언샷파워늦은헛스윙": {
+  "fr": "Tir au fer (puissance, swing à vide tardif)",
+  "group": "Swings et putts"
+ },
+ "아이언샷파워늦은헛스윙끝": {
+  "fr": "Tir au fer (puissance, swing à vide tardif) (fin)",
+  "group": "Swings et putts"
+ },
+ "아이언샷파워빠른헛스윙": {
+  "fr": "Tir au fer (puissance, swing à vide rapide)",
+  "group": "Swings et putts"
+ },
+ "아이언샷파워빠른헛스윙끝": {
+  "fr": "Tir au fer (puissance, swing à vide rapide) (fin)",
+  "group": "Swings et putts"
+ },
+ "아이언샷파워준비": {
+  "fr": "Tir au fer (puissance, préparation)",
+  "group": "Swings et putts"
+ },
+ "아이언샷파워준비끝": {
+  "fr": "Tir au fer (puissance, préparation) (fin)",
+  "group": "Swings et putts"
+ },
+ "아이템댄스": {
+  "fr": "Danse d'objet 2",
+  "group": "Danses"
+ },
+ "알바홀인승리포즈": {
+  "fr": "Victoire albatros",
+  "group": "Victoire et classement"
+ },
+ "알바홀인승리포즈끝": {
+  "fr": "Victoire albatros (fin)",
+  "group": "Victoire et classement"
+ },
+ "열혈기본자세": {
+  "fr": "Pose de base fougueuse",
+  "group": "Poses"
+ },
+ "우드샷": {
+  "fr": "Tir au bois",
+  "group": "Swings et putts"
+ },
+ "우드샷게걸음": {
+  "fr": "Tir au bois (pas chassés)",
+  "group": "Swings et putts"
+ },
+ "우드샷게걸음파워": {
+  "fr": "Tir au bois (pas chassés, puissance)",
+  "group": "Swings et putts"
+ },
+ "우드샷게걸음파워2": {
+  "fr": "Tir au bois (pas chassés, puissance 2)",
+  "group": "Swings et putts"
+ },
+ "우드샷끝": {
+  "fr": "Tir au bois (fin)",
+  "group": "Swings et putts"
+ },
+ "우드샷늦은헛스윙": {
+  "fr": "Tir au bois (swing à vide tardif)",
+  "group": "Swings et putts"
+ },
+ "우드샷늦은헛스윙끝": {
+  "fr": "Tir au bois (swing à vide tardif) (fin)",
+  "group": "Swings et putts"
+ },
+ "우드샷디폴트": {
+  "fr": "Tir au bois (défaut)",
+  "group": "Swings et putts"
+ },
+ "우드샷빠른헛스윙": {
+  "fr": "Tir au bois (swing à vide rapide)",
+  "group": "Swings et putts"
+ },
+ "우드샷빠른헛스윙끝": {
+  "fr": "Tir au bois (swing à vide rapide) (fin)",
+  "group": "Swings et putts"
+ },
+ "우드샷준비": {
+  "fr": "Tir au bois (préparation)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워": {
+  "fr": "Tir au bois (puissance)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워2": {
+  "fr": "Tir au bois (puissance 2)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워2끝": {
+  "fr": "Tir au bois (puissance 2) (fin)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워2대기": {
+  "fr": "Tir au bois (puissance 2, attente)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워2준비": {
+  "fr": "Tir au bois (puissance 2, préparation)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워2준비끝": {
+  "fr": "Tir au bois (puissance 2, préparation) (fin)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워2헛스윙": {
+  "fr": "Tir au bois (puissance 2, swing à vide)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워2헛스윙끝": {
+  "fr": "Tir au bois (puissance 2, swing à vide) (fin)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워2후모션": {
+  "fr": "Tir au bois (puissance 2, après-coup)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워2후모션끝": {
+  "fr": "Tir au bois (puissance 2, après-coup) (fin)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워끝": {
+  "fr": "Tir au bois (puissance) (fin)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워늦은헛스윙": {
+  "fr": "Tir au bois (puissance, swing à vide tardif)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워늦은헛스윙끝": {
+  "fr": "Tir au bois (puissance, swing à vide tardif) (fin)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워대기": {
+  "fr": "Tir au bois (puissance, attente)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워빠른헛스윙": {
+  "fr": "Tir au bois (puissance, swing à vide rapide)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워빠른헛스윙끝": {
+  "fr": "Tir au bois (puissance, swing à vide rapide) (fin)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워준비": {
+  "fr": "Tir au bois (puissance, préparation)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워준비끝": {
+  "fr": "Tir au bois (puissance, préparation) (fin)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워후모션": {
+  "fr": "Tir au bois (puissance, après-coup)",
+  "group": "Swings et putts"
+ },
+ "우드샷파워후모션끝": {
+  "fr": "Tir au bois (puissance, après-coup) (fin)",
+  "group": "Swings et putts"
+ },
+ "우드샷후모션": {
+  "fr": "Tir au bois (après-coup)",
+  "group": "Swings et putts"
+ },
+ "우드샷후모션끝": {
+  "fr": "Tir au bois (après-coup) (fin)",
+  "group": "Swings et putts"
+ },
+ "우드파워샷2후모션끝": {
+  "fr": "Tir au bois (puissance 2, après-coup) (fin, variante)",
+  "group": "Swings et putts"
+ },
+ "우주선등장모션_item": {
+  "fr": "Entrée vaisseau spatial",
+  "group": "Entrées"
+ },
+ "우주선알바홀인승리모션_item": {
+  "fr": "Victoire albatros (vaisseau spatial)",
+  "group": "Victoire et classement"
+ },
+ "우주선알바홀인승리모션_item끝": {
+  "fr": "Victoire albatros (vaisseau spatial) (fin)",
+  "group": "Victoire et classement"
+ },
+ "이글승리포즈": {
+  "fr": "Victoire eagle",
+  "group": "Victoire et classement"
+ },
+ "이글승리포즈01": {
+  "fr": "Victoire eagle 2",
+  "group": "Victoire et classement"
+ },
+ "이글승리포즈01끝": {
+  "fr": "Victoire eagle 2 (fin)",
+  "group": "Victoire et classement"
+ },
+ "이글승리포즈끝": {
+  "fr": "Victoire eagle (fin)",
+  "group": "Victoire et classement"
+ },
+ "짧은퍼팅": {
+  "fr": "Putt court",
+  "group": "Swings et putts"
+ },
+ "짧은퍼팅02": {
+  "fr": "Putt court 2",
+  "group": "Swings et putts"
+ },
+ "짧은퍼팅02끝": {
+  "fr": "Putt court 2 (fin)",
+  "group": "Swings et putts"
+ },
+ "짧은퍼팅끝": {
+  "fr": "Putt court (fin)",
+  "group": "Swings et putts"
+ },
+ "타임오버벙커OB실망포즈": {
+  "fr": "Déception temps écoulé / bunker / OB",
+  "group": "Réactions de jeu"
+ },
+ "타임오버벙커OB실망포즈끝": {
+  "fr": "Déception temps écoulé / bunker / OB (fin)",
+  "group": "Réactions de jeu"
+ },
+ "퍼팅샷": {
+  "fr": "Putt",
+  "group": "Swings et putts"
+ },
+ "퍼팅샷게걸음": {
+  "fr": "Putt (pas chassés)",
+  "group": "Swings et putts"
+ },
+ "퍼팅샷게걸음파워": {
+  "fr": "Putt (pas chassés, puissance)",
+  "group": "Swings et putts"
+ },
+ "퍼팅샷끝": {
+  "fr": "Putt (fin)",
+  "group": "Swings et putts"
+ },
+ "퍼팅샷디폴트": {
+  "fr": "Putt (défaut)",
+  "group": "Swings et putts"
+ },
+ "퍼팅샷준비": {
+  "fr": "Putt (préparation)",
+  "group": "Swings et putts"
+ },
+ "퍼팅샷파워": {
+  "fr": "Putt (puissance)",
+  "group": "Swings et putts"
+ },
+ "퍼팅샷파워게걸음": {
+  "fr": "Putt (puissance, pas chassés)",
+  "group": "Swings et putts"
+ },
+ "퍼팅샷파워준비": {
+  "fr": "Putt (puissance, préparation)",
+  "group": "Swings et putts"
+ },
+ "퍼팅샷파워준비끝": {
+  "fr": "Putt (puissance, préparation) (fin)",
+  "group": "Swings et putts"
+ },
+ "퍼팅성공": {
+  "fr": "Putt réussi",
+  "group": "Swings et putts"
+ },
+ "퍼팅성공끝": {
+  "fr": "Putt réussi (fin)",
+  "group": "Swings et putts"
+ },
+ "퍼팅실패": {
+  "fr": "Putt raté",
+  "group": "Swings et putts"
+ },
+ "퍼팅실패끝": {
+  "fr": "Putt raté (fin)",
+  "group": "Swings et putts"
+ },
+ "퍼팅후대기": {
+  "fr": "Attente après putt",
+  "group": "Swings et putts"
+ },
+ "퍼팅후대기끝": {
+  "fr": "Attente après putt (fin)",
+  "group": "Swings et putts"
+ },
+ "퍼팅후실망포즈": {
+  "fr": "Déception après putt",
+  "group": "Réactions de jeu"
+ },
+ "퍼팅후실망포즈끝": {
+  "fr": "Déception après putt (fin)",
+  "group": "Réactions de jeu"
+ },
+ "폭탄등장모션_item": {
+  "fr": "Entrée bombe",
+  "group": "Entrées"
+ },
+ "폭탄알바홀인승리포즈_item": {
+  "fr": "Victoire albatros (bombe)",
+  "group": "Victoire et classement"
+ },
+ "폭탄알바홀인승리포즈_item끝": {
+  "fr": "Victoire albatros (bombe) (fin)",
+  "group": "Victoire et classement"
+ },
+ "해적선등장모션_item": {
+  "fr": "Entrée bateau pirate",
+  "group": "Entrées"
+ },
+ "해적선알바홀인승리포즈_item": {
+  "fr": "Victoire albatros (bateau pirate)",
+  "group": "Victoire et classement"
+ },
+ "해적선알바홀인승리포즈_item끝": {
+  "fr": "Victoire albatros (bateau pirate) (fin)",
+  "group": "Victoire et classement"
+ },
+ "헬기등장모션_item": {
+  "fr": "Entrée hélicoptère",
+  "group": "Entrées"
+ },
+ "헬기알바홀인승리포즈_item": {
+  "fr": "Victoire albatros (hélicoptère)",
+  "group": "Victoire et classement"
+ },
+ "헬기알바홀인승리포즈_item끝": {
+  "fr": "Victoire albatros (hélicoptère) (fin)",
+  "group": "Victoire et classement"
+ }
+}
