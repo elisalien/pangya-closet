@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="style.css?v=49">
+<link rel="stylesheet" href="style.css?v=50">
 <script type="importmap">
 { "imports": {
   "three": "./lib/three/build/three.module.min.js",
@@ -24,6 +24,7 @@
   <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 2-.8 2-1.9 0-.5-.2-.9-.5-1.3-.3-.3-.5-.7-.5-1.2 0-1 .9-1.9 2-1.9h2.3A4.7 4.7 0 0 0 21 10c0-3.9-4-7-9-7Z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="10.5" cy="6.8" r="1"/><circle cx="15" cy="7.2" r="1"/></symbol>
   <symbol id="i-body" viewBox="0 0 24 24"><circle cx="12" cy="4.5" r="2.5"/><path d="M12 8v7m0 0-3 6m3-6 3 6M6 10.5l6-2 6 2"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></symbol>
   <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4Z"/><circle cx="12" cy="13" r="3.5"/></symbol>
   <symbol id="i-frame" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7Z"/></symbol>
@@ -75,6 +76,7 @@
     </div>
     <span class="sep"></span>
     <button id="shot" class="icon" title="Capture PNG" aria-label="Capture PNG"><svg><use href="#i-camera"/></svg></button>
+    <button id="export-open" class="icon" title="Exporter le modèle 3D (GLB, VRM)" aria-label="Exporter le modèle 3D"><svg><use href="#i-download"/></svg></button>
     <button id="spout" class="icon spout-only" title="Sortie Spout temps réel" aria-label="Sortie Spout"><svg><use href="#i-cast"/></svg></button>
     <button id="photo" class="icon accent" title="Photo mode (P)" aria-label="Mode photo"><svg><use href="#i-frame"/></svg></button>
     <button id="help-open" class="icon" title="Raccourcis clavier (?)" aria-label="Raccourcis clavier"><svg><use href="#i-help"/></svg></button>
@@ -224,6 +226,18 @@
 <div id="keys" class="ui">← → objet · ↑ ↓ emplacement · [ ] partie du corps · Ctrl+Z annuler · H panneau · ? aide</div>
 <div id="status" class="toast glass" role="status" aria-live="polite"><span></span><button type="button" hidden></button></div>
 
+<div id="export" class="glass" role="dialog" aria-modal="true" aria-labelledby="export-t" hidden>
+  <div class="head"><h2 id="export-t">Exporter le modèle 3D</h2><button id="export-close" class="icon small" title="Fermer (Échap)" aria-label="Fermer"><svg><use href="#i-x"/></svg></button></div>
+  <p class="hint">Le perso tel qu'il est habillé : pièces visibles, couleurs, maquillage, marques et silhouette cuits dans les textures. Squelette Biped en pose de référence (T-pose), en mètres.</p>
+  <div class="export-list">
+    <button class="pill wide" data-export="glb">GLB<small>Blender, Unity, Unreal, three.js</small></button>
+    <button class="pill wide" data-export="glb-anim">GLB + animation en cours<small>L'animation choisie, échantillonnée à 30 i/s</small></button>
+    <button class="pill wide" data-export="vrm1">VRM 1.0<small>Warudo, VNyan, VMagicMirror, three-vrm</small></button>
+    <button class="pill wide" data-export="vrm0">VRM 0.x<small>VSeeFace et outils VRM plus anciens</small></button>
+  </div>
+  <p class="hint">VRM : expressions clignement (blink) et bouche ouverte (aa) par texture, mèches en spring bones. Usage personnel : modèles et textures de PangYa (Ntreev).</p>
+</div>
+
 <div id="help" class="glass" role="dialog" aria-modal="true" aria-labelledby="help-t" hidden>
   <div class="head"><h2 id="help-t">Raccourcis clavier</h2><button id="help-close" class="icon small" title="Fermer (Échap)" aria-label="Fermer"><svg><use href="#i-x"/></svg></button></div>
   <dl>
@@ -247,6 +261,6 @@
   <button id="photo-shot" class="pill accent"><svg><use href="#i-camera"/></svg>Capture</button>
   <button id="photo-exit" class="pill"><svg><use href="#i-x"/></svg>Quitter</button>
 </div>
-<script type="module" src="main.js?v=106"></script>
+<script type="module" src="main.js?v=110"></script>
 </body>
 </html>

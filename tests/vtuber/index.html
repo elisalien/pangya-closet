@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Test VTuber : clignement + bouche audio</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1d1f24; color: #e8e8ec; font: 13px system-ui, sans-serif; }
+  body { display: flex; }
+  iframe { flex: 1; border: 0; height: 100%; }
+  aside { width: 290px; padding: 14px; box-sizing: border-box; overflow: auto; background: #25282f; border-left: 1px solid #333842; }
+  h1 { font-size: 15px; margin: 0 0 4px; }
+  p.note { color: #9aa0ab; margin: 0 0 14px; line-height: 1.4; }
+  fieldset { border: 1px solid #3a3f4a; border-radius: 8px; margin: 0 0 12px; padding: 8px 10px 10px; }
+  legend { color: #b9bfca; padding: 0 4px; }
+  label { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+  label > span { width: 92px; color: #b9bfca; }
+  input[type=range] { flex: 1; }
+  select, button { font: inherit; color: inherit; background: #323641; border: 1px solid #454b58; border-radius: 6px; padding: 5px 8px; }
+  button { cursor: pointer; }
+  button.on { background: #4a6cf7; border-color: #4a6cf7; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .meter { position: relative; height: 14px; background: #1b1d22; border-radius: 4px; overflow: hidden; margin-top: 6px; }
+  .meter i { position: absolute; inset: 0 auto 0 0; background: #5ad18a; width: 0; }
+  .meter b { position: absolute; top: 0; bottom: 0; width: 1px; background: #fff8; }
+  #state { font-variant-numeric: tabular-nums; color: #9aa0ab; margin-top: 6px; }
+  canvas#tex { width: 100%; image-rendering: pixelated; border-radius: 6px; background: #000; display: block; }
+  #msg { color: #f0b35a; min-height: 1em; }
+</style>
+</head>
+<body>
+<iframe id="app" src="../../viewer/index.html?vt=1"></iframe>
+<aside>
+  <h1>Test VTuber</h1>
+  <p class="note">Clignement en texture, bouche pilotée par le son seulement. Le viewer n'est pas modifié : cette page remplace la texture du visage dans le viewer chargé à gauche.</p>
+  <div id="msg">Chargement du viewer…</div>
+  <fieldset>
+    <legend>Perso</legend>
+    <label><span>Perso</span><select id="char"></select></label>
+    <div class="row"><button id="faceCam">Cadrer le visage</button><button id="clean" class="on">Masquer l'interface du viewer</button></div>
+  </fieldset>
+  <fieldset>
+    <legend>Son → bouche</legend>
+    <div class="row">
+      <button id="mic">Micro</button>
+      <button id="demo">Voix de démo</button>
+      <label style="margin:0"><button id="fileBtn">Fichier…</button><input id="file" type="file" accept="audio/*" hidden></label>
+    </div>
+    <div class="meter"><i id="lvl"></i><b id="t1"></b><b id="t2"></b><b id="t3"></b></div>
+    <label><span>Gain</span><input id="gain" type="range" min="0.5" max="12" step="0.1" value="5"></label>
+    <label><span>Seuil</span><input id="gate" type="range" min="0" max="0.3" step="0.005" value="0.06"></label>
+    <label><span>Retombée</span><input id="release" type="range" min="20" max="300" step="5" value="90"></label>
+  </fieldset>
+  <fieldset>
+    <legend>Clignement</legend>
+    <label><span>Intervalle</span><input id="blinkEvery" type="range" min="1" max="8" step="0.5" value="3.5"></label>
+    <label><span>Durée</span><input id="blinkSpeed" type="range" min="20" max="90" step="5" value="40"></label>
+    <div class="row"><button id="blinkNow">Cligner</button><button id="eyesShut">Yeux fermés</button></div>
+  </fieldset>
+  <fieldset>
+    <legend>Texture du visage en direct</legend>
+    <canvas id="tex" width="512" height="512"></canvas>
+    <div id="state"></div>
+  </fieldset>
+</aside>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const FRAMES = '../../data/face_frames/';
+const index = await (await fetch(FRAMES + 'index.json')).json();
+const app = $('app');
+const msg = (t) => { $('msg').textContent = t; };
+
+// ---------- viewer access ----------
+const viewer = await new Promise((res) => {
+  const tick = () => {
+    const v = app.contentWindow?.__viewer;
+    if (v?.manifest && v.state?.root) res(v); else setTimeout(tick, 200);
+  };
+  tick();
+});
+const THREE_Vec = () => new viewer.camera.position.constructor();
+const chars = viewer.manifest.characters.filter((c) => index[c.folder]);
+for (const c of chars) $('char').add(new Option(c.name.replace(/\s*\(.*\)$/, ''), c.folder));
+
+// ---------- face frames ----------
+const img = (src) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+const frameCache = new Map();
+async function framesFor(folder) {
+  if (frameCache.has(folder)) return frameCache.get(folder);
+  const info = index[folder], d = FRAMES + folder + '/';
+  const f = {
+    info,
+    base: await img(d + 'base.png'),
+    eyes: await Promise.all(Array.from({ length: info.eyes }, (_, i) => img(d + `eye${i + 1}.png`))),
+    mouths: await Promise.all(Array.from({ length: info.mouths }, (_, i) => img(d + `mouth${i + 1}.png`))),
+  };
+  frameCache.set(folder, f);
+  return f;
+}
+
+const face = { folder: null, frames: null, canvas: null, ctx: null, textures: [], eye: 0, mouth: 0, drawn: '' };
+const preview = $('tex').getContext('2d');
+
+async function attach() {
+  if (viewer.blink) viewer.blink.off = true; // this page drives the face itself
+  const st = viewer.state, folder = st.char.folder;
+  const frames = await framesFor(folder);
+  const want = frames.info.tex.toLowerCase();
+  const textures = new Set();
+  st.root.traverse((o) => {
+    if (!o.isMesh) return;
+    for (const m of [].concat(o.material)) {
+      if ((m.userData.texName || '').toLowerCase() === want && m.map) textures.add(m.map);
+    }
+  });
+  if (!textures.size) { msg(`Texture ${frames.info.tex} introuvable sur ${folder}`); return false; }
+  // created in the viewer's document: three.js checks the image type against its own window
+  const canvas = app.contentDocument.createElement('canvas');
+  canvas.width = canvas.height = frames.info.size;
+  face.folder = folder; face.frames = frames; face.canvas = canvas; face.ctx = canvas.getContext('2d');
+  face.textures = [...textures]; face.drawn = '';
+  // the frames are bigger than the game texture: free the GPU copy so it is allocated again at the new size
+  for (const t of face.textures) { t.image = canvas; t.dispose(); }
+  $('char').value = folder;
+  msg('');
+  return true;
+}
+
+function draw() {
+  if (!face.frames) return;
+  const key = face.eye + ':' + face.mouth;
+  if (key === face.drawn) return;
+  face.drawn = key;
+  const { ctx, frames } = face;
+  ctx.drawImage(frames.base, 0, 0);
+  if (face.eye) ctx.drawImage(frames.eyes[face.eye - 1], 0, 0);
+  if (face.mouth) ctx.drawImage(frames.mouths[face.mouth - 1], 0, 0);
+  for (const t of face.textures) t.needsUpdate = true;
+  preview.clearRect(0, 0, 512, 512);
+  preview.drawImage(face.canvas, 0, 0, 512, 512);
+  app.contentWindow.dispatchEvent(new Event('input')); // the viewer redraws only when something changed
+}
+
+// follow character changes made in the viewer itself
+let lastRoot = null;
+setInterval(async () => {
+  const st = viewer.state;
+  if (st?.root && st.root !== lastRoot) {
+    lastRoot = st.root;
+    face.frames = null;
+    if (index[st.char.folder]) { await new Promise((r) => setTimeout(r, 400)); await attach(); }
+    else msg(`Pas de frames pour ${st.char.folder}`);
+  }
+}, 300);
+
+// test only: hide the viewer's own panels so the character is in full view
+const cleanCss = app.contentDocument.createElement('style');
+cleanCss.textContent = 'body.vt-clean .ui, body.vt-clean aside { display: none !important; }';
+app.contentDocument.head.append(cleanCss);
+const setClean = (on) => {
+  app.contentDocument.body.classList.toggle('vt-clean', on);
+  $('clean').classList.toggle('on', on);
+  app.contentWindow.dispatchEvent(new Event('resize'));
+};
+setClean(true);
+$('clean').onclick = () => setClean(!$('clean').classList.contains('on'));
+
+$('char').onchange = () => viewer.loadCharacter(chars.find((c) => c.folder === $('char').value));
+
+$('faceCam').onclick = () => {
+  const head = viewer.state.bones.get('Bip01_Head') || viewer.state.bones.get('Bip01 Head'); // three.js turns spaces into _
+  if (!head) return;
+  const p = THREE_Vec(); head.getWorldPosition(p);
+  // the viewer turns the characters toward +Z of the world: the camera goes in front, on +Z
+  viewer.controls.target.copy(p).add(THREE_Vec().set(0, 0.02 * p.y, 0));
+  viewer.camera.position.copy(p).add(THREE_Vec().set(0, 0.03 * p.y, 0.75 * p.y));
+  viewer.controls.update();
+  app.contentWindow.dispatchEvent(new Event('input'));
+};
+
+// ---------- blink ----------
+let blinkSeq = [], blinkNext = performance.now() + 1500, shut = false;
+function startBlink() {
+  const a = [1, 2, 3, 3, 2, 1, 0];
+  blinkSeq = Math.random() < 0.15 ? [...a, 0, ...a] : a; // sometimes a double blink
+}
+$('blinkNow').onclick = startBlink;
+$('eyesShut').onclick = () => { shut = !shut; $('eyesShut').classList.toggle('on', shut); };
+let blinkT = 0;
+function blink(now) {
+  if (shut) { face.eye = 3; return; }
+  if (!blinkSeq.length && now > blinkNext) {
+    startBlink();
+    const mean = +$('blinkEvery').value * 1000;
+    blinkNext = now + mean * (0.5 + Math.random());
+  }
+  if (blinkSeq.length && now - blinkT >= +$('blinkSpeed').value) {
+    blinkT = now;
+    face.eye = blinkSeq.shift();
+  }
+  if (!blinkSeq.length && !shut) face.eye = face.eye && now - blinkT < +$('blinkSpeed').value ? face.eye : 0;
+}
+
+// ---------- audio -> mouth ----------
+let actx = null, analyser = null, source = null, demoNodes = null;
+const buf = new Float32Array(1024);
+function audio() {
+  if (!actx) {
+    actx = new AudioContext();
+    analyser = actx.createAnalyser();
+    analyser.fftSize = 1024;
+    // keep the voice band: no rumble, no hiss
+    const hp = actx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 90;
+    const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3500;
+    hp.connect(lp).connect(analyser);
+    analyser.input = hp;
+  }
+  actx.resume();
+  return actx;
+}
+function stopSource() {
+  source?.disconnect(); source = null;
+  if (demoNodes) { demoNodes.forEach((n) => { try { n.stop?.(); n.disconnect(); } catch {} }); demoNodes = null; }
+  for (const b of ['mic', 'demo', 'fileBtn']) $(b).classList.remove('on');
+}
+$('mic').onclick = async () => {
+  if ($('mic').classList.contains('on')) return stopSource();
+  stopSource();
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    source = audio().createMediaStreamSource(s);
+    source.connect(analyser.input);
+    $('mic').classList.add('on');
+  } catch (e) { msg('Micro refusé ou absent : ' + e.message); }
+};
+// synthetic babble: a buzzy voice with syllables at 4-6 per second and pauses between phrases
+$('demo').onclick = () => {
+  if ($('demo').classList.contains('on')) return stopSource();
+  stopSource();
+  const c = audio();
+  const osc = c.createOscillator(); osc.type = 'sawtooth'; osc.frequency.value = 210;
+  const vib = c.createOscillator(); vib.frequency.value = 5;
+  const vibG = c.createGain(); vibG.gain.value = 18; vib.connect(vibG).connect(osc.frequency);
+  const f1 = c.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 800; f1.Q.value = 3;
+  const env = c.createGain(); env.gain.value = 0;
+  osc.connect(f1).connect(env);
+  env.connect(analyser.input);
+  const out = c.createGain(); out.gain.value = 0.25; env.connect(out).connect(c.destination);
+  let t = c.currentTime + 0.1;
+  for (let k = 0; k < 400; k++) {
+    if (Math.random() < 0.12) { t += 0.4 + Math.random() * 0.6; continue; } // pause
+    const len = 0.12 + Math.random() * 0.14, peak = 0.25 + Math.random() * 0.75;
+    env.gain.setTargetAtTime(peak, t, 0.02);
+    env.gain.setTargetAtTime(0.02, t + len * 0.7, 0.03);
+    f1.frequency.setTargetAtTime(500 + Math.random() * 1200, t, 0.03);
+    osc.frequency.setTargetAtTime(180 + Math.random() * 70, t, 0.05);
+    t += len;
+  }
+  osc.start(); vib.start();
+  demoNodes = [osc, vib, f1, env, out, vibG];
+  $('demo').classList.add('on');
+};
+$('fileBtn').onclick = () => $('file').click();
+$('file').onchange = () => {
+  const f = $('file').files[0];
+  if (!f) return;
+  stopSource();
+  const el = new Audio(URL.createObjectURL(f));
+  const c = audio();
+  source = c.createMediaElementSource(el);
+  source.connect(analyser.input);
+  source.connect(c.destination);
+  el.play();
+  $('fileBtn').classList.add('on');
+};
+
+// envelope: fast attack, adjustable release; level 0..3 with a little hysteresis and a minimum hold
+let env = 0, level = 0, levelT = 0;
+const TH = [1, 2, 3].map((k) => k / 3.6);
+function mouth(now, dt) {
+  let rms = 0;
+  if (analyser && (source || demoNodes)) {
+    analyser.getFloatTimeDomainData(buf);
+    for (const v of buf) rms += v * v;
+    rms = Math.sqrt(rms / buf.length);
+  }
+  const x = Math.max(0, Math.min(1, (rms * +$('gain').value - +$('gate').value) * 2));
+  const rel = +$('release').value;
+  env = x > env ? env + (x - env) * Math.min(1, dt / 25) : env + (x - env) * Math.min(1, dt / rel);
+  let target = TH.filter((t) => env > t).length;
+  if (target < level && env > TH[level - 1] - 0.05) target = level; // hysteresis on the way down
+  if (target !== level && now - levelT > 55) { level = target; levelT = now; }
+  face.mouth = level;
+  $('lvl').style.width = (env * 100).toFixed(1) + '%';
+}
+[['t1', 0], ['t2', 1], ['t3', 2]].forEach(([id, i]) => { $(id).style.left = TH[i] * 100 + '%'; });
+
+let last = performance.now();
+function loop(now) {
+  const dt = now - last; last = now;
+  blink(now);
+  mouth(now, dt);
+  draw();
+  $('state').textContent = `yeux ${['ouverts', 'mi-clos', 'presque fermés', 'fermés'][face.eye]} · bouche ${['fermée', 'petite', 'moyenne', 'grande'][face.mouth]}`;
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

@@ -10,6 +10,18 @@
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const settings = Object.assign({ cursor: true, sparkles: !reduce }, (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } })());
   const save = () => localStorage.setItem(KEY, JSON.stringify(settings));
+  const MAC = C.platform === 'darwin';
+  const MOD = MAC ? '⌘' : 'Ctrl+';
+
+  // macOS: the pages say "Ctrl"; the shortcuts take Cmd there (viewer/main.js reads metaKey).
+  // Rewrites the static hints: <kbd>Ctrl</kbd>, "(Ctrl+Z)" in titles, the key strip of the Closet.
+  function macLabels() {
+    for (const k of document.querySelectorAll('kbd')) if (k.textContent === 'Ctrl') k.textContent = '⌘';
+    for (const el of document.querySelectorAll('[title*="Ctrl+"]')) el.title = el.title.replace(/Ctrl\+/g, '⌘');
+    for (const el of document.querySelectorAll('#keys')) el.textContent = el.textContent.replace(/Ctrl\+/g, '⌘');
+    const close = document.getElementById('cc-close');
+    if (close) close.title = 'Fermer (⌘W)';
+  }
 
   // ---------- styles ----------
   const cur = (n, x, y, fb) => `url("/cursors/${n}.png") ${x} ${y}, ${fb}`;
@@ -82,11 +94,12 @@
         <label><input type="checkbox" id="cc-o-cursor"><span>Curseurs kawaii<small>Pixel art pastel façon web 2000</small></span><i class="cc-sw"></i></label>
         <label><input type="checkbox" id="cc-o-sparkles"><span>Paillettes du curseur<small>Des étoiles tombent quand il bouge</small></span><i class="cc-sw"></i></label>
         <hr>
-        <button class="cc-item" id="cc-full">Plein écran<kbd>F11</kbd></button>
-        <button class="cc-item" id="cc-closet">Ouvrir le Closet<kbd>Ctrl+O</kbd></button>
-        <button class="cc-item" id="cc-manage">Gérer le client du jeu<kbd>Ctrl+M</kbd></button>
+        <button class="cc-item" id="cc-full">Plein écran<kbd>${MAC ? '⌃⌘F' : 'F11'}</kbd></button>
+        <button class="cc-item" id="cc-closet">Ouvrir le Closet<kbd>${MOD}O</kbd></button>
+        <button class="cc-item" id="cc-manage">Gérer le client du jeu<kbd>${MOD}M</kbd></button>
       </div>`);
     const $ = (id) => document.getElementById(id);
+    if (MAC) macLabels();
     const menu = $('cc-menu');
     $('cc-min').onclick = () => C.win.minimize();
     $('cc-max').onclick = () => C.win.toggleMaximize();

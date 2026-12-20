@@ -254,7 +254,7 @@ body.collapsed .rail { border-right: 0; }
 .toast.show.act { pointer-events: auto; }
 .toast button { flex: none; height: 28px; padding: 0 10px; border-radius: 9px; font-size: 12px; font-weight: 700; color: var(--accent); background: var(--accent-soft); }
 .toast button:hover { background: rgba(108, 92, 255, .2); }
-#help { position: fixed; z-index: 6; top: 50%; left: 50%; width: min(440px, calc(100vw - 24px)); max-height: calc(100vh - 40px); overflow-y: auto; transform: translate(-50%, -50%); padding: 16px 18px; background: var(--glass-hi); }
+#help, #export { position: fixed; z-index: 6; top: 50%; left: 50%; width: min(440px, calc(100vw - 24px)); max-height: calc(100vh - 40px); overflow-y: auto; transform: translate(-50%, -50%); padding: 16px 18px; background: var(--glass-hi); }
 #help dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 4px 0 12px; align-items: center; }
 #help dt { white-space: nowrap; }
 #help dd { margin: 0; color: var(--muted); }
@@ -395,3 +395,6 @@ body.lite-ui .glass { -webkit-backdrop-filter: none; backdrop-filter: none; back
 .light-head input[type=color]::-moz-color-swatch { border: 0; border-radius: 50%; }
 .pill.danger { color: #c62f4a; }
 #world-body .adjust label output { flex-basis: 64px; white-space: nowrap; }
+#export .export-list { display: grid; gap: 6px; margin: 4px 0 12px; }
+#export .export-list .pill { height: auto; min-height: 44px; margin: 0; padding: 8px 14px; flex-direction: column; align-items: flex-start; gap: 2px; }
+#export .export-list small { font-weight: 400; font-size: 11px; color: var(--muted); }

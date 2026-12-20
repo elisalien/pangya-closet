@@ -6,8 +6,10 @@
   "main": "main.js",
   "private": true,
   "scripts": {
-    "start": "python ../tools/build_app.py && electron .",
-    "dist": "python ../tools/build_app.py && electron-builder --win nsis"
+    "start": "node build-web.js && electron .",
+    "dist": "node build-web.js && electron-builder --win nsis --publish never",
+    "dist:mac": "node build-web.js && electron-builder --mac dmg --arm64 --x64 --publish never",
+    "dist:linux": "node build-web.js && electron-builder --linux AppImage --x64 --publish never"
   },
   "devDependencies": {
     "electron": "^45.8.2",
@@ -36,7 +38,45 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Pangya Closet",
       "runAfterFinish": true,
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Pangya-Closet-Setup-${version}.${ext}"
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "web/viewer/app.icns",
+      "category": "public.app-category.entertainment",
+      "minimumSystemVersion": "12.0",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "artifactName": "Pangya-Closet-${version}-mac-${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "${productName} ${version}",
+      "window": {
+        "width": 540,
+        "height": 380
+      },
+      "contents": [
+        {
+          "x": 150,
+          "y": 190,
+          "type": "file"
+        },
+        {
+          "x": 390,
+          "y": 190,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    },
+    "linux": {
+      "target": "AppImage",
+      "icon": "web/viewer/icon-512.png",
+      "category": "Graphics",
+      "synopsis": "Habille les personnages de PangYa",
+      "artifactName": "Pangya-Closet-${version}-linux-x86_64.${ext}"
     }
   },
   "allowScripts": {

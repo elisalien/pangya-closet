@@ -5,6 +5,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('closet', {
+  platform: process.platform,
   state: () => ipcRenderer.invoke('client:state'),
   download: () => ipcRenderer.invoke('client:download'),
   pause: () => ipcRenderer.invoke('client:pause'),

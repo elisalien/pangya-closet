@@ -26,5 +26,8 @@ renders/
 *.ckpt
 *.safetensors
 *.onnx
-data/
+data/*
+!data/i18n/
+data/i18n/*
+!data/i18n/*.fr.json
 refs/

@@ -132,9 +132,9 @@ Le genre sert seulement à ranger la liste.
   restent), les oreilles d'animal posées sur les cheveux (lancer de rayons sur les triangles),
   les lunettes et les boucles d'oreilles.
 - Incrémente les cache-busters `?v=` (`index.html`, import `extras.js?v=` dans `main.js`), puis
-  lance `python tools\build_site.py`. La version publique `site/` n'a pas `data/hair/curly/` :
-  soit tu ajoutes la génération dans `site/import-worker.js` (port JS), soit tu laisses
-  l'ancienne version procédurale dans `site/` et tu le dis clairement dans le README.
+  lance `python tools\build_app.py`. L'app `app/` n'a pas `data/hair/curly/` :
+  soit tu ajoutes la génération dans `app/web/import-worker.js` (port JS), soit tu laisses
+  l'ancienne version procédurale dans `app/` et tu le dis clairement dans le README.
 
 ## Vérification (obligatoire, avant de dire que c'est fini)
 
@@ -150,7 +150,7 @@ Le genre sert seulement à ranger la liste.
 ## Livrables
 
 - `tools/curly_hair.py`, `data/hair/curly/` (glb, textures, index, planche).
-- `viewer/extras.js` (et `main.js` si besoin) mis à jour, `site/viewer/` resynchronisé.
+- `viewer/extras.js` (et `main.js` si besoin) mis à jour, `app/web/viewer/` resynchronisé.
 - README : remplace le paragraphe « Curly hairstyles » par la nouvelle description et la
   commande de génération dans « Rebuild the data ».
 - Un récap court : liste des coiffures (nom, genre, triangles, texture), captures, limites connues.

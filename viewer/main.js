@@ -13,6 +13,7 @@ import { procItems, buildProc, jewelTexture } from './extras.js?v=56';
 import { decalUniforms, decalVertex, decalFragHead, decalFrag, marks, placeMarks, marksPanel, makeup, makeupPanel, MAKEUP } from './marks.js?v=13';
 import { body, BODY_ZERO, bodySliders, bodyIsDefault, makeRig, applyBody, bodyRestore, bodyStretch, disposeBody } from './body.js?v=18';
 import { createWorld } from './world.js?v=4';
+import { exportModel, EXPORT_KINDS } from './export.js?v=7';
 
 const SLOT_LABELS = {
   hair: 'Coiffure', hat: 'Chapeau', face: 'Visage', face_acc: 'Accessoire visage', top: 'Haut',
@@ -147,7 +148,7 @@ const world = createWorld({
   frameScene: () => { if (state) { fitRig(state.root); setView('full'); } },
 });
 
-window.__viewer = { scene, camera, controls, renderFrame, get state() { return state; }, get manifest() { return manifest; }, equip: (...a) => equip(...a), loadCharacter: (c) => loadCharacter(c), headFit: (a, b) => headFit(a, b), tick: (dt) => { crossfadeLoop(); bodyRestore(state.rig); state.mixer.update(dt); ownerHairPose(); bodyStretch(state.rig); }, body }; // console debugging
+window.__viewer = { scene, camera, controls, renderFrame, get state() { return state; }, get manifest() { return manifest; }, get blink() { return blink; }, equip: (...a) => equip(...a), loadCharacter: (c) => loadCharacter(c), headFit: (a, b) => headFit(a, b), tick: (dt) => { crossfadeLoop(); bodyRestore(state.rig); state.mixer.update(dt); ownerHairPose(); bodyStretch(state.rig); }, body }; // console debugging
 
 // ---------- post-processing (photo effects) ----------
 const composer = new EffectComposer(renderer);
@@ -1913,10 +1914,12 @@ async function loadPiece(item) {
       const chain = [];
       for (let o = ob; o && o !== anc; o = o.parent) chain.unshift({ name: o.name, p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() });
       copy.userData.chain = chain;
+      copy.userData.rest = [copy.position.clone(), copy.quaternion.clone(), copy.scale.clone()]; // bind pose, for the export
       state.bones.get(anc.name).add(copy);
       return copy;
     }
     copy.position.copy(b.position); copy.quaternion.copy(b.quaternion); copy.scale.copy(b.scale);
+    copy.userData.rest = [b.position.clone(), b.quaternion.clone(), b.scale.clone()];
     const parent = b.parent && b.parent !== gltf.scene && b.parent.parent ? mapBone(b.parent) : state.root;
     parent.add(copy);
     return copy;
@@ -2018,6 +2021,23 @@ function disposePiece(entry) {
 
 // body pieces: hidden when an equipped item replaces or covers them, unless forced in the panel.
 // state.vis[code] = { vis, manual, by: name of what hides it }
+// A few hats are flagged by the game as hiding the hair (!HA) but carry no hair of their own
+// and are too small to cover the head (Cecilia's caps, hairpin and glasses): worn as they are,
+// they leave the character bald. Those keep the hair. Wigs, helmets and masks are bigger.
+function bareHairHider(e) {
+  if (!e.item.hides?.includes('ha') || !e.meshes?.length) return false;
+  if (e.bareHair === undefined) {
+    let tris = 0, hair = false;
+    for (const m of e.meshes) {
+      const mats = [].concat(m.material);
+      if (mats.some((x) => x.userData.tintKey === 'hair')) hair = true;
+      const g = m.geometry;
+      tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+    }
+    e.bareHair = !hair && tris < 120;
+  }
+  return e.bareHair;
+}
 function refreshVisibility() {
   if (!state) return;
   const by = new Map();
@@ -2025,7 +2045,8 @@ function refreshVisibility() {
   for (const e of Object.values(state.equipped)) {
     const name = itemName(e.item);
     [e.item.replaces, ...(e.item.subs || []).map((s) => s.replaces)].forEach((c) => mark(c, name));
-    (e.item.hides || []).forEach((h) => mark(h, name));
+    const bare = bareHairHider(e);
+    (e.item.hides || []).forEach((h) => { if (!(bare && (h === 'ha' || h === 'hb'))) mark(h, name); });
     // hair of another character covers the whole head: drop this character's back hair too
     if (e.item._owner && e.item._owner !== state.char.folder && e.item.replaces === 'ha') mark('hb', name);
   }
@@ -2315,6 +2336,7 @@ async function loadCharacter(char) {
   status(shortName(char));
   scheduleCommit();
   loadAnimations(char).catch(fail);
+  blinkLoad(char.folder);
 }
 
 async function equip(slot, item, refit = true) {
@@ -3867,6 +3889,92 @@ $('shadow').onchange = applyBackground;
 $('light').onchange = () => world.setPreset($('light').value);
 $('view').onchange = () => setView($('view').value);
 $('shot').onclick = capture;
+
+// ---------- 3D export (export.js) ----------
+// The export poses the bones itself (bind pose, or a frame of the clip) and gives the
+// live pose back afterwards, in the same task: nothing is drawn in between.
+async function exportCtx() {
+  const skel = (await loadGLB(state.char.skeleton)).scene;
+  const restOf = new Map();
+  skel.traverse((o) => { if (!restOf.has(o.name)) restOf.set(o.name, o); });
+  const nodes = [];
+  state.root.traverse((o) => { if (o !== state.root && !o.isMesh && o.matrixAutoUpdate) nodes.push(o); });
+  const saved = nodes.map((o) => [o.position.clone(), o.quaternion.clone(), o.scale.clone()]);
+  let mixer = null;
+  const pose = (clip, t) => {
+    for (const o of nodes) {
+      const r = o.userData.rest;
+      if (r) { o.position.copy(r[0]); o.quaternion.copy(r[1]); o.scale.copy(r[2]); continue; }
+      const s = state.bones.get(o.name) === o && restOf.get(o.name);
+      if (s) { o.position.copy(s.position); o.quaternion.copy(s.quaternion); o.scale.copy(s.scale); }
+    }
+    if (clip) {
+      mixer ||= new THREE.AnimationMixer(state.root);
+      const a = mixer.clipAction(clip);
+      a.play();
+      mixer.setTime(t);
+      const live = state.action;
+      state.action = a; // strand bones of another character's hair follow this frame
+      ownerHairPose();
+      state.action = live;
+    }
+    // body sliders: stretched bones push their children (as bodyStretch does each frame)
+    for (const s of state.rig?.stretch || []) s.obj.position.addScaledVector(s.a, s.obj.position.dot(s.a) * (s.l - 1));
+    state.root.updateMatrixWorld(true);
+  };
+  const restore = () => {
+    if (mixer) { mixer.stopAllAction(); mixer.uncacheRoot(state.root); }
+    nodes.forEach((o, i) => { o.position.copy(saved[i][0]); o.quaternion.copy(saved[i][1]); o.scale.copy(saved[i][2]); });
+    state.root.updateMatrixWorld(true);
+  };
+  // eyes open on the exported face (the blink swaps the face texture now and then)
+  if (typeof blink !== 'undefined' && typeof blinkShow === 'function') { blink.seq = []; blinkShow(0); }
+  // VRM expressions: the face texture with the eyes closed and/or the mouth open (blink frames)
+  let face = null;
+  const f = typeof blink !== 'undefined' ? blink.frames : null;
+  if (f?.eyes?.length || f?.mouths?.length) {
+    face = {
+      tex: f.tex, eyes: f.eyes.length, mouths: f.mouths?.length || 0,
+      set: (eye, mouth) => {
+        blink.eye = -1;
+        blinkShow(eye); // redraws the canvas and flags the face textures
+        if (mouth) f.ctx.drawImage(f.mouths[mouth - 1], 0, 0);
+      },
+    };
+  }
+  return { renderer, root: state.root, bones: state.bones, pose, restore, face, clip: state.action?.getClip() || null, name: shortName(state.char), onStep: (t) => status('Export : ' + t) };
+}
+
+let exporting = false;
+async function export3d(kind) {
+  if (!state || exporting) return;
+  if (EXPORT_KINDS[kind].anim && !state.action) { status('Choisis une animation avant d\'exporter avec animation', true); return; }
+  exporting = true;
+  toggleExport(false);
+  try {
+    status('Export…');
+    await new Promise((r) => setTimeout(r, 30)); // let the status show
+    const { data, ext } = await exportModel(await exportCtx(), kind);
+    const a = document.createElement('a');
+    a.download = `pangya_${state.char.folder}_${Date.now()}.${ext}`;
+    a.href = URL.createObjectURL(new Blob([data], { type: 'model/gltf-binary' }));
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    status(`Export ${EXPORT_KINDS[kind].label} enregistré (${(data.byteLength / 1048576).toFixed(1)} Mo)`);
+  } catch (e) {
+    fail(e);
+  } finally {
+    exporting = false;
+  }
+}
+function toggleExport(on) {
+  $('export').hidden = !on;
+  (on ? $('export-close') : $('export-open')).focus();
+}
+$('export-open').onclick = () => toggleExport(true);
+$('export-close').onclick = () => toggleExport(false);
+document.querySelectorAll('#export [data-export]').forEach((b) => { b.onclick = () => export3d(b.dataset.export); });
+Object.assign(window.__viewer, { exportData: async (kind) => exportModel(await exportCtx(), kind) }); // console debugging
 $('photo').onclick = () => setPhoto(true);
 $('photo-shot').onclick = capture;
 $('photo-exit').onclick = () => setPhoto(false);
@@ -3944,11 +4052,23 @@ function randomBody() {
 $('random').onclick = async () => {
   if (!state) return;
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
-  await Promise.all(SLOT_ORDER.filter((s) => !PROC_SLOTS.includes(s) && !keep(s)).map((slot) => {
+  const slots = SLOT_ORDER.filter((s) => !PROC_SLOTS.includes(s) && !keep(s));
+  const picks = {};
+  for (const slot of slots) {
     const groups = modelGroups(slot, '');
-    if (!groups.length) return null;
-    return equip(slot, Math.random() < 0.3 ? null : pick(pick(groups)), false);
-  })).catch(fail);
+    if (groups.length) picks[slot] = Math.random() < 0.3 ? null : pick(pick(groups));
+  }
+  // a hat flagged "hides the hair" (!HA) brings the character's default hair under it: with a
+  // hairstyle on, that hairstyle would vanish. Such hats are drawn only when no hairstyle is
+  // worn (their own hair then matches the default one); otherwise a hat that keeps the hair.
+  // a kept hat that hides the hair: no hairstyle under it, it would not show
+  if (keep('hat') && state.equipped.hat?.item.hides?.includes('ha') && 'hair' in picks) picks.hair = null;
+  const hair = 'hair' in picks ? picks.hair : state.equipped.hair?.item;
+  if (picks.hat && hair && picks.hat.hides?.includes('ha')) {
+    const keeps = modelGroups('hat', '').filter((g) => !g[0].hides?.includes('ha'));
+    picks.hat = keeps.length ? pick(pick(keeps)) : null;
+  }
+  await Promise.all(Object.entries(picks).map(([slot, item]) => equip(slot, item, false))).catch(fail);
   // accessories (glasses, ears, earrings, piercings, bracelets) half the time, fitted on the new hair
   for (const slot of PROC_SLOTS) {
     if (keep(slot)) { if (state.equipped[slot]) await equip(slot, state.equipped[slot].item, false).catch(fail); continue; }
@@ -4064,7 +4184,8 @@ document.querySelector('.rail').addEventListener('keydown', (e) => {
 });
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (!$('help').hidden) toggleHelp(false); else setPhoto(false);
+    if (!$('export').hidden) toggleExport(false);
+    else if (!$('help').hidden) toggleHelp(false); else setPhoto(false);
     return;
   }
   const t = e.target;
@@ -4077,7 +4198,7 @@ addEventListener('keydown', (e) => {
   if (k === '[' || k === ']' || k === 'PageUp' || k === 'PageDown') { e.preventDefault(); stepZone(k === ']' || k === 'PageDown' ? 1 : -1); return; }
   if (mod || e.altKey) return;
   if (k === '?') { toggleHelp($('help').hidden); return; }
-  if (!$('help').hidden) return;
+  if (!$('help').hidden || !$('export').hidden) return;
   const arrows = k.startsWith('Arrow');
   if (arrows && t.type === 'range') return; // the slider itself
   if (k === 'p' || k === 'P') setPhoto(!document.body.classList.contains('photo'));
@@ -4173,11 +4294,123 @@ function applyPerf(name, fromUi = true) {
   resize();
 }
 
+// ---------- blink ----------
+// Eyelids drawn on each character's own face texture by faces.js (a worker, port of
+// tools/face_frames.py): the face texture shows a canvas, redrawn with the eyes half closed, closed,
+// then open again, every few seconds. The iris mask is redrawn with it, so an eye recolour stays
+// under the lid. Characters without known eyes (Azer, other face textures): no blink.
+const blink = { frames: null, eye: 0, seq: [], next: 0, t: 0, off: false, cache: new Map(), worker: null, jobs: new Map(), id: 0 };
+const BLINK = [1, 2, 3, 3, 2, 1, 0]; // frames of one blink, 40 ms each
+
+function faceFrames(folder, tex) {
+  const key = folder + '/' + tex;
+  if (!blink.cache.has(key)) {
+    blink.cache.set(key, (async () => {
+      const found = findTexture(tex, folder);
+      if (!found) return null;
+      const bytes = await fetch(url(found[0])).then((r) => (r.ok ? r.arrayBuffer() : null));
+      if (!bytes) return null;
+      if (!blink.worker) {
+        blink.worker = new Worker(new URL('./faces.js?v=3', import.meta.url));
+        blink.worker.onmessage = (e) => { const j = blink.jobs.get(e.data.id); blink.jobs.delete(e.data.id); j?.(e.data); };
+      }
+      const id = ++blink.id;
+      const r = await new Promise((res) => { blink.jobs.set(id, res); blink.worker.postMessage({ id, folder, bytes }, [bytes]); });
+      if (r.error) { console.warn('clignement :', r.error); return null; }
+      if (!r.result) return null;
+      const { info, base, eyes, mouths } = r.result;
+      const toCanvas = (d) => {
+        const c = document.createElement('canvas');
+        c.width = c.height = info.size;
+        c.getContext('2d').putImageData(new ImageData(d, info.size, info.size), 0, 0);
+        return c;
+      };
+      return { info: { ...info, tex }, base: toCanvas(base), eyes: eyes.map(toCanvas), mouths: mouths.map(toCanvas) };
+    })().catch((err) => { console.warn('clignement :', err); return null; }));
+  }
+  return blink.cache.get(key);
+}
+
+async function blinkLoad(folder) {
+  blink.frames = null;
+  const key = Object.keys(manifest.eyes || {}).find((k) => k.split('/')[0] === folder);
+  if (!key) return;
+  const fr = await faceFrames(folder, key.slice(folder.length + 1));
+  if (!fr || state.char.folder !== folder) return; // no frames, or another character was picked meanwhile
+  const { info, base, eyes, mouths } = fr;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = info.size;
+  // black silhouettes of the lids: drawn over the iris mask, they take the recolour off
+  const lids = eyes.map((e) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = info.size;
+    const x = c.getContext('2d');
+    x.drawImage(e, 0, 0);
+    x.globalCompositeOperation = 'source-in';
+    x.fillRect(0, 0, info.size, info.size);
+    return c;
+  });
+  blink.frames = { info, tex: info.tex.toLowerCase(), base, eyes, mouths, lids, canvas, ctx: canvas.getContext('2d'), iris: new Map() };
+  blink.eye = -1;
+  blinkShow(0);
+}
+
+// draws the eyes at a closure (0 open .. 3 closed) and points the face materials at the canvas
+function blinkShow(eye) {
+  const f = blink.frames;
+  if (!f || eye === blink.eye) return;
+  blink.eye = eye;
+  f.ctx.drawImage(f.base, 0, 0);
+  if (eye) f.ctx.drawImage(f.eyes[eye - 1], 0, 0);
+  // the materials are looked up again each time: a render style change rebuilds them
+  state.root.traverse((o) => {
+    if (!o.isMesh) return;
+    for (const m of [].concat(o.material)) {
+      if (!m.map || (m.userData.texName || '').toLowerCase() !== f.tex) continue;
+      // the frames are bigger than the game texture: free the GPU copy so it is allocated again
+      if (m.map.image !== f.canvas) { m.map.image = f.canvas; m.map.dispose(); }
+      m.map.needsUpdate = true;
+      const it = m.userData.irisTex;
+      if (!it) continue;
+      let ir = f.iris.get(it);
+      if (!ir) {
+        // the game mask, kept on the texture (cached and shared: it may already show a canvas)
+        it.userData.blinkOrig ||= it.image;
+        const orig = it.userData.blinkOrig;
+        if (!orig?.width) continue; // mask still loading
+        const c = document.createElement('canvas');
+        c.width = orig.width; c.height = orig.height;
+        ir = { orig, canvas: c, ctx: c.getContext('2d') };
+        f.iris.set(it, ir);
+        it.image = c;
+        it.dispose();
+      }
+      ir.ctx.drawImage(ir.orig, 0, 0);
+      if (eye) ir.ctx.drawImage(f.lids[eye - 1], 0, 0, ir.canvas.width, ir.canvas.height);
+      it.needsUpdate = true;
+    }
+  });
+  markDirty();
+}
+
+function blinkTick(now) {
+  if (!blink.frames || blink.off) return;
+  if (!blink.seq.length && now > blink.next) {
+    blink.seq = Math.random() < 0.15 ? [...BLINK, 0, ...BLINK] : [...BLINK]; // now and then a double blink
+    blink.next = now + 2000 + Math.random() * 4000;
+  }
+  if (blink.seq.length && now - blink.t >= 40) {
+    blink.t = now;
+    blinkShow(blink.seq.shift());
+  }
+}
+
 // one frame: animation, screen (skipped while hidden) and Spout output
 function step(now, screen = true) {
   const dt = Math.min(clock.getDelta(), 0.25);
   if (state?.mixer) { crossfadeLoop(); bodyRestore(state.rig); state.mixer.update(dt); ownerHairPose(); bodyStretch(state.rig); }
   world.update(dt);
+  blinkTick(now);
   // timeline and clock: 10 times a second is enough (each DOM write costs a style/paint pass)
   if (state?.action && (now - uiClock > 100 || state.action.paused)) {
     uiClock = now;

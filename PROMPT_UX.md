@@ -16,7 +16,7 @@ Fichiers concernés :
 - `viewer/extras.js` — accessoires procéduraux (lunettes, oreilles, coiffures bouclées).
 - `viewer/style.css` — panneau fixe de 500 px (`#panel`), rail de 72 px, colonne d'emplacements de 132 px.
 
-Après toute modification du viewer, lance `python tools\build_site.py` pour synchroniser `site/viewer/`.
+Après toute modification du viewer, lance `python tools\build_app.py` pour synchroniser `app/web/viewer/`.
 Incrémente le cache-buster `?v=` dans `index.html` (CSS, JS) et l'import `extras.js?v=` dans `main.js`.
 
 ## Problème actuel (diagnostic)
@@ -154,5 +154,5 @@ Les sections 3 à 6 sont des blocs repliables (`<details>`) dont l'état ouvert 
    navigateur intégré, et vérifie : changement de perso, équipement dans chaque zone, coloris, couleurs,
    visibilité auto/forcée, lunettes et oreilles avec ajustement, recherche, chargement d'un ancien look,
    mode photo, capture. Regarde la console : zéro erreur.
-5. Termine par `python tools\build_site.py`, mets à jour la section viewer du `README.md`,
+5. Termine par `python tools\build_app.py`, mets à jour la section viewer du `README.md`,
    et donne un résumé des changements avec ce qui n'a pas été vérifié.

@@ -52,6 +52,19 @@ powershell -ExecutionPolicy Bypass -File tools\install_shortcut.ps1
   Nuri, Nuri R, Kaz and Azer have no Poitrine slider. Saved with the look and in undo; kept when
   changing character (a `pecs` value in an older look is ignored).
   Limit: the game textures have the bust shading painted in, which still shows on a flat chest.
+- 3D export (`viewer/export.js`, download button in the top bar): the character as dressed, as a
+  GLB (with or without the animation playing, sampled at 30 fps) or a VRM (1.0, or 0.x for
+  VSeeFace). Visible pieces only, skinned on the CPU in the bind pose with the body sliders, in
+  metres, facing +Z (VRM 0.x: -Z), feet at y = 0, one skeleton for every piece. Every material is
+  drawn in UV space with its own shader under a white ambient light, so tints, skin tone, eye
+  colour, polish, marks and makeup end up in the textures; GLB materials are lit (roughness 1),
+  VRM materials unlit. VRM: Biped bones mapped to the humanoid bones, thighs moved under the
+  pelvis and clavicles under the upper chest, no rotation on the bones, arms straightened into a
+  T-pose. Expressions: the face texture (with the blink and mouth frames of `viewer/faces.js`) is
+  drawn into a 2 x 2 atlas (eyes open / closed, mouth shut / open); `blink` and `aa` (VRM 0.x:
+  `Blink`, `A`) move the texture one cell over, binary. Spring bones: the hair strands under the
+  head (weighted bones, ending on their tip, the game's unweighted helper bones skipped), with
+  sphere colliders on the head, upper chest and neck.
 - Undo / redo (`Ctrl+Z`, `Ctrl+Y`, top bar) for every outfit, colour and look change (50 steps).
   The lock on a worn piece keeps it through "Tenue aléatoire" and "Tenue de base".
 - The panel folds into its rail (`H` or the arrow at the bottom) and its width can be dragged
@@ -259,13 +272,14 @@ Saved looks (the "Looks" tab) are kept in the browser's localStorage: character,
 
 ## Desktop app (`app/`)
 
-Installable Windows app (Electron) that holds no game file. At first launch it offers to download
+Installable Windows and macOS app (Electron) that holds no game file. At first launch it offers to download
 the client, `PangYa_Client_JP_987.zip` (3.63 GB), from the Pangya Inventory share
 (https://inventory.pangya.golf/s/WpHkxgfCmEKR7pX?dir=/Clients/JP), then imports it.
 
 - `main.js`: serves `web/` on the fixed origin `http://127.0.0.1:47651` (the imported data lives in
   the browser storage of that origin, so the port must not change), downloads the zip through the
-  share's public WebDAV address into `%APPDATA%\Pangya Closet\client\` (`.part` file, resumed with
+  share's public WebDAV address into `%APPDATA%\Pangya Closet\client\` (macOS:
+  `~/Library/Application Support/Pangya Closet/client/`) (`.part` file, resumed with
   HTTP Range after a pause, a lost connection or a restart; disk space checked first; progress on
   the taskbar icon), and serves the downloaded zip to the import worker at `/__client/zip`.
 - `web/index.html`: launcher. Steps Télécharger / Importer / Habiller; download progress, size,
@@ -300,6 +314,51 @@ Installer (NSIS, per-user, desktop and Start menu shortcuts) in `app\dist\`:
 ```powershell
 npm run dist
 ```
+
+### macOS version
+
+Same app, built on a Mac (electron-builder cannot build for macOS from Windows). Needs Node.js
+and Python 3 (`xcode-select --install` provides `python3`). `npm start` and the npm scripts run
+`build-web.js`, which calls `python3` on macOS and `python` on Windows.
+
+```sh
+cd app && npm install && npm run dist:mac
+```
+
+Writes two installers to `app/dist/`, `Pangya-Closet-1.0.0-mac-arm64.dmg` (Apple Silicon) and
+`Pangya-Closet-1.0.0-mac-x64.dmg` (Intel): open it and drag the app onto Applications. macOS 12 or
+later (Electron 45). Icon: `viewer/app.icns`, made by `tools/build_app_icon.py`.
+
+### Releases (Windows, macOS, Linux)
+
+`.github/workflows/release.yml` builds the three versions on GitHub runners and publishes them in
+one GitHub release: `Pangya-Closet-Setup-<version>.exe` (Windows, NSIS),
+`Pangya-Closet-<version>-mac-arm64.dmg` and `-mac-x64.dmg` (macOS), and
+`Pangya-Closet-<version>-linux-x86_64.AppImage` (Linux, `npm run dist:linux`). The release
+description has a table with one download link per system and the first-launch notes (SmartScreen,
+Gatekeeper, `chmod +x` and FUSE 2 for the AppImage).
+
+1. Set `"version"` in `app/package.json` and commit.
+2. Push the tag with the same version (the build stops if they differ):
+
+```powershell
+git tag v1.0.0; git push github v1.0.0
+```
+
+Actions > "Release" > Run workflow builds the three without a release (installers in the run's
+artifacts). macOS runners are free for public repositories and count 10x the minutes for private
+ones. The build reads only committed files: `viewer/` (with `viewer/app.icns`), `app/` and the
+French names `data/i18n/*.fr.json` (the only part of `data/` that `.gitignore` keeps).
+
+- Signed ad hoc (`mac.identity: "-"`), not with an Apple Developer ID, and not notarized. Gatekeeper
+  blocks the first launch: System Settings > Privacy & Security > "Open Anyway" (on macOS 14 and
+  earlier, right click > Open also works). Or, once, in Terminal:
+  `xattr -dr com.apple.quarantine "/Applications/Pangya Closet.app"`.
+- No title bar on macOS either: the same pill draws the window controls. Menus: the app menu
+  (About, Hide, `Cmd+Q`), Closet (`Cmd+O`, `Cmd+M`, `Cmd+W` closes), Édition (cut, copy, paste,
+  select all, so they work in the search fields; no Undo item, so `Cmd+Z` / `Cmd+Shift+Z` reach the
+  Closet's own undo) and Affichage (full screen `Ctrl+Cmd+F`). `web/chrome.js` shows `⌘` instead
+  of `Ctrl` in the shortcut hints.
 
 `tools/site_test.js` checks the JS ports in `app/web/lib` against the Python outputs with Node
 (`zip`, `pak`, `pet`, `apet` tests).

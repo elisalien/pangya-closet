@@ -198,8 +198,8 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1600, height: 950, minWidth: 1200, minHeight: 680,
     title: 'Pangya Closet', backgroundColor: '#eef1f7', show: false,
-    // no Windows title bar: the pages draw their own controls (web/chrome.js)
-    frame: false, thickFrame: true, roundedCorners: true,
+    // no title bar (Windows and macOS): the pages draw their own controls (web/chrome.js)
+    frame: false, thickFrame: true, roundedCorners: true, fullscreenable: true,
     icon: path.join(WEB, 'viewer', 'app.ico'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false },
   });
@@ -217,16 +217,31 @@ function createWindow() {
   win.loadURL(ORIGIN + '/');
 }
 
+const MAC = process.platform === 'darwin';
 Menu.setApplicationMenu(Menu.buildFromTemplate([
+  // macOS: the first menu is the app menu (About, Hide, Quit with Cmd+Q)
+  ...(MAC ? [{ label: app.name, submenu: [
+    { role: 'about', label: `À propos de ${app.name}` },
+    { type: 'separator' },
+    { role: 'hide', label: `Masquer ${app.name}` }, { role: 'hideOthers', label: 'Masquer les autres' }, { role: 'unhide', label: 'Tout afficher' },
+    { type: 'separator' },
+    { role: 'quit', label: `Quitter ${app.name}` },
+  ] }] : []),
   { label: 'Closet', submenu: [
     { label: 'Ouvrir le Closet', accelerator: 'CmdOrCtrl+O', click: () => win && win.loadURL(ORIGIN + '/viewer/') },
     { label: 'Gérer le client du jeu…', accelerator: 'CmdOrCtrl+M', click: () => win && win.loadURL(ORIGIN + '/?manage=1') },
-    { type: 'separator' },
-    { role: 'quit', label: 'Quitter' },
+    ...(MAC ? [{ type: 'separator' }, { label: 'Fermer la fenêtre', accelerator: 'Cmd+W', click: () => win && win.close() }]
+      : [{ type: 'separator' }, { role: 'quit', label: 'Quitter' }]),
   ] },
+  // macOS only gives Cmd+C / Cmd+V / Cmd+A to text fields through an Edit menu. No Undo / Redo
+  // items: Cmd+Z and Cmd+Shift+Z must reach the Closet's own undo (viewer/main.js).
+  ...(MAC ? [{ label: 'Édition', submenu: [
+    { role: 'cut', label: 'Couper' }, { role: 'copy', label: 'Copier' }, { role: 'paste', label: 'Coller' },
+    { role: 'selectAll', label: 'Tout sélectionner' },
+  ] }] : []),
   { label: 'Affichage', submenu: [
     { role: 'reload', label: 'Recharger' },
-    { label: 'Plein écran', accelerator: 'F11', click: () => win && win.setFullScreen(!win.isFullScreen()) },
+    { label: 'Plein écran', accelerator: MAC ? 'Ctrl+Cmd+F' : 'F11', click: () => win && win.setFullScreen(!win.isFullScreen()) },
     { role: 'resetZoom', label: 'Zoom 100 %' }, { role: 'zoomIn', label: 'Zoom +' }, { role: 'zoomOut', label: 'Zoom −' },
     { type: 'separator' },
     { role: 'toggleDevTools', label: 'Outils de développement' },
@@ -243,4 +258,6 @@ app.whenReady().then(async () => {
   }
   createWindow();
 });
+// The app is one window: closing it quits, on macOS too (the download asks before).
 app.on('window-all-closed', () => app.quit());
+app.on('activate', () => { if (win && !win.isDestroyed()) win.show(); });

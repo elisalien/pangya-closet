@@ -37,10 +37,12 @@ OUT = "data/hair/gen"
 TEMPLATE = "data/glb/female/f_ha_00.glb"
 FOLDER = "female"
 SIZE = 256
+EYE = (None, None)
 
-# id: (French name, scale tweak, vertical tweak in face heights (+ = down))
+# id: (French name, scale tweak, vertical tweak in face heights (+ = down), hair thickness factor)
 GEN = {
-    "pixie": ("Pixie bouclé (Hyper3D)", 1.0, 0.0),
+    "pixie": ("Pixie bouclé (Hyper3D)", 1.0, 0.0, 1.0),
+    "ringlets": ("Anglaises anime (Hyper3D)", 0.85, 0.0, 0.55),
 }
 
 
@@ -124,11 +126,25 @@ def split(P, UV, idx, img):
     dark_hair = np.median(L[L < t]) < np.median(L[L >= t]) * 0.6
     # hair is the darker class for dark hair; skin is also warmer (more saturated)
     hair = (L < t) if dark_hair else ((L >= t) & (sat < 0.25))
+    # face skin: the warm part of the other class (a white or cool shirt is not skin); the
+    # neck below the chin is narrower than the face and is cut off by its width
+    cy = P[idx].mean(1)[:, 1]
+    warm = (col[:, 0] - col[:, 2]) > 0.08
+    body = (~hair & ~warm).sum() > 0.05 * len(idx)   # a white / cool shirt: a bust, not a head
+    skin_t = ~hair & warm if body else ~hair
+    sk_v = np.unique(idx[skin_t])
+    sy, sxv = P[sk_v, 1], P[sk_v, 0]
+    chin = sy.min()
+    if body:
+        edges = np.linspace(sy.min(), sy.max(), 21)
+        wid = np.array([np.ptp(sxv[(sy >= a) & (sy < b)]) if ((sy >= a) & (sy < b)).sum() > 2 else 0
+                        for a, b in zip(edges[:-1], edges[1:])])
+        chin = edges[np.nonzero(wid > 0.55 * wid.max())[0][0]]
+    face_skin = skin_t & (cy >= chin)
+    sk_v = np.unique(idx[face_skin])
+    top = P[sk_v, 1].max()
     # the scalp under the hair (skin above the forehead) shows through the gaps between the
     # locks once the head is gone: it is painted as hair instead
-    cy = P[idx].mean(1)[:, 1]
-    sk_v = np.unique(idx[~hair])
-    top, chin = P[sk_v, 1].max(), P[sk_v, 1].min()
     hair |= cy > chin + 0.72 * (top - chin)
     lab = components(idx, hair, P)
     print('  luma threshold', round(t, 3), 'dark hair' if dark_hair else 'light hair', int(hair.sum()), 'hair tris before cleanup')
@@ -144,9 +160,13 @@ def split(P, UV, idx, img):
     # the skin's top here is the hairline on the forehead: well below it, on the front, is face
     face = (c[:, 2] > front - 0.35 * (top - chin)) & (cy < top - 0.12 * (top - chin)) \
         & (np.abs(c[:, 0] - (sx.max() + sx.min()) / 2) < 0.75 * half)
-    print('  face features dropped', int((hair & face).sum()))
+    feat = hair & face
+    print('  face features dropped', int(feat.sum()))
+    global EYE
+    EYE = (float(np.median(cy[feat])) if feat.sum() > 10 else None, chin)
     hair &= ~face
-    return hair, ~hair
+    print('  face skin', int(face_skin.sum()), 'tris, chin', round(chin, 3), 'top', round(top, 3))
+    return hair, (face_skin if body else ~hair)
 
 
 def smooth_normals(P, idx):
@@ -161,11 +181,12 @@ def smooth_normals(P, idx):
     return n / (np.linalg.norm(n, axis=1, keepdims=True) + 1e-12)
 
 
-def shrinkwrap(qb, head, gap=1.02):
+def shrinkwrap(qb, head, gap=1.02, thick=1.0):
     """Seat the hair on the game head. In each direction seen from the skull centre (bins of
     15 x 15 degrees), the inner surface of the hair (its low radius percentile: the scalp
     side) is moved onto the head envelope of every character (curly_hair.Head) plus a small
-    gap; the hair keeps its thickness. Offsets are smoothed between bins so locks stay whole."""
+    gap. The hair's thickness above that surface is scaled by `thick` (1 = kept, < 1 = the
+    volume is pulled in against the head). Both are smoothed between bins so locks stay whole."""
     from curly_hair import to_design, to_bone
     p = to_design(qb) - head.C
     r = np.linalg.norm(p, axis=1)
@@ -176,7 +197,8 @@ def shrinkwrap(qb, head, gap=1.02):
     fp = (phi + 180) / 360 * NPh - 0.5
     ft = np.clip((th + 90) / 180 * NTh - 0.5, 0, NTh - 1.001)
     ip, it = np.round(fp).astype(int) % NPh, np.clip(np.round(ft).astype(int), 0, NTh - 1)
-    off = np.full((NPh, NTh), np.nan)
+    tgt = np.full((NPh, NTh), np.nan)
+    rin = np.full((NPh, NTh), np.nan)
     for a in range(NPh):
         for b in range(NTh):
             m = (ip == a) & (it == b)
@@ -186,29 +208,38 @@ def shrinkwrap(qb, head, gap=1.02):
             th_c = (b + 0.5) / NTh * 180 - 90
             dc = np.array([np.sin(np.radians(ph_c)) * np.cos(np.radians(th_c)), np.sin(np.radians(th_c)),
                            np.cos(np.radians(ph_c)) * np.cos(np.radians(th_c))])
-            off[a, b] = head.radius(dc[None])[0] * gap - np.percentile(r[m], 12)
-    # fill empty bins from their neighbours, then smooth (wrap in azimuth)
-    for _ in range(40):
-        if not np.isnan(off).any():
-            break
-        nb = np.stack([np.roll(off, 1, 0), np.roll(off, -1, 0),
-                       np.pad(off, ((0, 0), (1, 0)), constant_values=np.nan)[:, :-1],
-                       np.pad(off, ((0, 0), (0, 1)), constant_values=np.nan)[:, 1:]])
-        with np.errstate(all="ignore"):
-            import warnings
-            warnings.simplefilter("ignore")
-            fill = np.nanmean(nb, 0)
-        off = np.where(np.isnan(off), fill, off)
-    off = np.nan_to_num(off)
-    for _ in range(2):
-        pad = np.pad(off, ((0, 0), (1, 1)), mode="edge")
-        off = (off * 2 + np.roll(off, 1, 0) + np.roll(off, -1, 0) + pad[:, :-2] + pad[:, 2:]) / 6
+            tgt[a, b] = head.radius(dc[None])[0] * gap
+            rin[a, b] = np.percentile(r[m], 12)
+
+    def fill_smooth(g):
+        # fill empty bins from their neighbours, then smooth (wrap in azimuth)
+        import warnings
+        for _ in range(40):
+            if not np.isnan(g).any():
+                break
+            nb = np.stack([np.roll(g, 1, 0), np.roll(g, -1, 0),
+                           np.pad(g, ((0, 0), (1, 0)), constant_values=np.nan)[:, :-1],
+                           np.pad(g, ((0, 0), (0, 1)), constant_values=np.nan)[:, 1:]])
+            with np.errstate(all="ignore"), warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                fill = np.nanmean(nb, 0)
+            g = np.where(np.isnan(g), fill, g)
+        g = np.nan_to_num(g)
+        for _ in range(2):
+            pad = np.pad(g, ((0, 0), (1, 1)), mode="edge")
+            g = (g * 2 + np.roll(g, 1, 0) + np.roll(g, -1, 0) + pad[:, :-2] + pad[:, 2:]) / 6
+        return g
+    tgt, rin = fill_smooth(tgt), fill_smooth(rin)
     # bilinear lookup per vertex
     p0, t0 = np.floor(fp).astype(int), np.floor(ft).astype(int)
     a, b = fp - p0, ft - t0
-    o = ((1 - a) * (1 - b) * off[p0 % NPh, t0] + a * (1 - b) * off[(p0 + 1) % NPh, t0]
-         + (1 - a) * b * off[p0 % NPh, t0 + 1] + a * b * off[(p0 + 1) % NPh, t0 + 1])
-    print("  shrinkwrap offset range", round(float(off.min()), 3), round(float(off.max()), 3))
+
+    def look(g):
+        return ((1 - a) * (1 - b) * g[p0 % NPh, t0] + a * (1 - b) * g[(p0 + 1) % NPh, t0]
+                + (1 - a) * b * g[p0 % NPh, t0 + 1] + a * b * g[(p0 + 1) % NPh, t0 + 1])
+    off = tgt - rin
+    print("  shrinkwrap offset range", round(float(off.min()), 3), round(float(off.max()), 3), "thickness x", thick)
+    o = look(tgt) + thick * (r - look(rin)) - r
     out = d * (r + o)[:, None]
     # nape: the short back of the pixie stops above the nape of the longer game skulls (Arin):
     # the lower back is drawn down a little so the inside of the hair does not show
@@ -311,16 +342,18 @@ def write_rigged(path, Pq, Nq, UV, idx, tex_name, P_design):
     ibm = accessor(j, data, sk["inverseBindMatrices"]).reshape(-1, 4, 4)
     bone_pos = {nm: (np.linalg.inv(ibm[k].T) @ np.array([0, 0, 0, 1.0]))[:3] for k, nm in enumerate(names)}
     # head-space positions of the chain bones
-    chains = [c for c in ("Bone_L_Ponytail", "Bone_R_Ponytail", "Bip01 Ponytail1") if c in names]
+    # side chains only: the back chain (Bip01 Ponytail1) swings far in the game keys and
+    # throws the whole back of a wide hairstyle backwards
+    chains = [c for c in ("Bone_L_Ponytail", "Bone_R_Ponytail") if c in names]
     cpos = {c: (M @ np.r_[bone_pos[c], 1])[:3] for c in chains}
     hh = heads_ref()
     ear = hh["top"] + 0.75 * (hh["chin"] - hh["top"])  # below this (head-bone X grows downward), locks swing
     t = np.clip((Pq[:, 0] - ear) / (0.5 * (hh["chin"] - hh["top"])), 0, 1)
-    if chains and (t > 0).any():
+    if chains and (t > 0).any() and not os.environ.get("NOCHAIN"):
         d = np.stack([np.linalg.norm(Pq - cpos[c], axis=1) for c in chains], 1)
         near = d.argmin(1)
         joints[:, 1] = [names.index(chains[k]) for k in near]
-        weights[:, 1] = t * 0.8
+        weights[:, 1] = t * 0.45
         weights[:, 0] = 1 - weights[:, 1]
     # buffers
     blobs = []
@@ -378,7 +411,7 @@ def main():
     from curly_hair import Head
     head = Head(json.load(open("viewer/manifest.json", encoding="utf-8")), heads, os.path.abspath("viewer"))
     entries = []
-    for gid, (fr, ks, dy) in GEN.items():
+    for gid, (fr, ks, dy, thick) in GEN.items():
         P, N, UV, idx, img = read_raw(os.path.join(OUT, "_raw", f"{gid}.glb"))
         hair, skin = split(P, UV, idx, img)
         N = smooth_normals(P, idx)
@@ -386,10 +419,15 @@ def main():
         h, half, top, front, cx = fit(P, skin_v, heads)
         sk = h["skull"]
         s = h["half"] / half * ks
+        if EYE[0] is not None:
+            # the hair covers the cheeks of these models: the face width under-reads, and
+            # the height from the eyes to the chin is the surer measure
+            s_eye = (h["chin"] - h["eye"]) / (EYE[0] - EYE[1])
+            print("  scale by width", round(s, 3), "by eye-chin", round(s_eye, 3))
         # design (x side, y up, z front) -> head bone (X down, Y side, Z front)
         Hf = h["chin"] - h["top"]
         q = np.c_[sk["crown"] + dy * Hf - s * (P[:, 1] - top), s * (P[:, 0] - cx), h["front"] + s * (P[:, 2] - front)]
-        q = shrinkwrap(q, head)
+        q = shrinkwrap(q, head, thick=thick)
         # normals of the moved surface, in head-bone space
         N = smooth_normals(q, idx)
         nq = N

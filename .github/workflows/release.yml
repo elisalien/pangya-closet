@@ -1,0 +1,117 @@
+# Builds the desktop app (app/) for Windows, macOS and Linux, and publishes the installers
+# together in one GitHub release.
+#
+# - Release: bump "version" in app/package.json, commit, then push a tag with the same version:
+#     git tag v1.0.1 && git push github v1.0.1
+#   The three builds run in parallel; the release "Pangya Closet v1.0.1" gets the installers and a
+#   description with a download link per system.
+# - Test build without release: Actions > "Release" > Run workflow. The installers are in the
+#   run's artifacts.
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write # create the release
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            script: dist
+            files: app/dist/*.exe
+          - os: macos-latest
+            script: dist:mac
+            files: app/dist/*.dmg
+          - os: ubuntu-latest
+            script: dist:linux
+            files: app/dist/*.AppImage
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag matches app/package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v=$(node -p "require('./package.json').version")
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME but app/package.json says $v"; exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: npm ci
+
+      # no code signing certificate: Windows unsigned, macOS signed ad hoc (mac.identity "-")
+      - run: npm run ${{ matrix.script }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.os }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Release notes
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          win="Pangya-Closet-Setup-$v.exe"
+          arm="Pangya-Closet-$v-mac-arm64.dmg"
+          intel="Pangya-Closet-$v-mac-x64.dmg"
+          lin="Pangya-Closet-$v-linux-x86_64.AppImage"
+          for f in "$win" "$arm" "$intel" "$lin"; do
+            [ -f "out/$f" ] || { echo "::error::missing out/$f"; ls out; exit 1; }
+          done
+          cat > notes.md <<EOF
+          ## Télécharger
+
+          | Système | Installateur |
+          |---|---|
+          | **Windows** 10 / 11 | [$win]($base/$win) |
+          | **macOS** 12+, Apple Silicon (M1 à M4) | [$arm]($base/$arm) |
+          | **macOS** 12+, Intel | [$intel]($base/$intel) |
+          | **Linux** x86_64 | [$lin]($base/$lin) |
+
+          Au premier lancement, l'app propose de télécharger le client du jeu (3,6 Go) puis l'importe.
+
+          - **Windows** : l'installateur n'est pas signé. Si SmartScreen s'affiche : « Informations complémentaires » puis « Exécuter quand même ».
+          - **macOS** : ouvre le DMG et glisse Pangya Closet dans Applications. L'app n'est pas notarisée par Apple : au premier lancement, Réglages Système > Confidentialité et sécurité > « Ouvrir quand même ». Ou, une fois, dans le Terminal : \`xattr -dr com.apple.quarantine "/Applications/Pangya Closet.app"\`
+          - **Linux** : \`chmod +x $lin\` puis lance le fichier. Il faut FUSE 2 (\`libfuse2\` sur Ubuntu 22.04+).
+          EOF
+          sed -i 's/^          //' notes.md
+          cat notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Pangya Closet ${{ github.ref_name }}
+          body_path: notes.md
+          files: out/*
