@@ -15,7 +15,7 @@
 
 // ---------- drawing helpers ----------
 const W = (a = 1) => `rgba(255,255,255,${a})`;
-function rng(seed) {
+export function rng(seed) {
   let s = seed >>> 0;
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 }

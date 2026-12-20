@@ -31,3 +31,6 @@ data/*
 data/i18n/*
 !data/i18n/*.fr.json
 refs/
+
+# three.js runtime (vendored): needed by the CI builds
+!viewer/lib/three/build/

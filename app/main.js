@@ -8,9 +8,8 @@
 // - Serves the downloaded zip back to the import worker at /__client/zip (Range requests), so the
 //   worker reads it like a local file.
 'use strict';
-const { app, BrowserWindow, ipcMain, shell, dialog, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, Menu, net, screen } = require('electron');
 const http = require('http');
-const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
@@ -33,6 +32,28 @@ const zipPath = () => path.join(dlDir(), CLIENT.name);
 const partPath = () => zipPath() + '.part';
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
+
+// ---------- GPU compatibility ----------
+// Recent Chromium no longer falls back to software WebGL by itself: without these, VMs, remote
+// desktops, blocklisted drivers and machines without a GPU get no WebGL at all. The app only loads
+// its own local pages, so SwiftShader is safe here.
+app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+app.disableDomainBlockingFor3DAPIs();
+// After repeated GPU process crashes the app restarts without hardware acceleration
+// (userData/gpu.json); the viewer then runs on software WebGL, slower but usable.
+const gpuFile = () => path.join(app.getPath('userData'), 'gpu.json');
+function gpuPrefs() { try { return JSON.parse(fs.readFileSync(gpuFile(), 'utf8')); } catch (e) { return {}; } }
+function setGpuPrefs(p) { try { fs.mkdirSync(path.dirname(gpuFile()), { recursive: true }); fs.writeFileSync(gpuFile(), JSON.stringify(p)); } catch (e) { /* read-only */ } }
+if (gpuPrefs().noGpu) app.disableHardwareAcceleration();
+let gpuCrashes = 0;
+app.on('child-process-gone', (e, d) => {
+  if (d.type !== 'GPU' || d.reason === 'clean-exit') return;
+  if (++gpuCrashes < 3 || gpuPrefs().noGpu) return;
+  setGpuPrefs({ ...gpuPrefs(), noGpu: true });
+  dialog.showMessageBoxSync({ type: 'warning', message: 'La carte graphique a planté plusieurs fois.',
+    detail: "Pangya Closet redémarre en mode compatibilité (sans accélération graphique). Mets à jour le pilote graphique puis désactive ce mode dans les réglages de l'app." });
+  app.relaunch(); app.exit(0);
+});
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 
 // ---------- local server ----------
@@ -45,7 +66,10 @@ const TYPES = {
 function sendFile(req, res, file, type) {
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404); res.end('introuvable'); return; }
-    const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' };
+    // Revalidated on each load (304 when unchanged), so the browser keeps its compiled code cache.
+    const mod = st.mtime.toUTCString();
+    const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache', 'Last-Modified': mod };
+    if (!req.headers.range && req.headers['if-modified-since'] === mod) { res.writeHead(304, headers); res.end(); return; }
     const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
     if (m) {
       const start = +m[1], end = m[2] ? Math.min(+m[2], st.size - 1) : st.size - 1;
@@ -97,6 +121,43 @@ function freeSpace(dir) {
   try { const s = fs.statfsSync(dir); return s.bavail * s.bsize; } catch (e) { return Infinity; }
 }
 
+// GET through Chromium's network stack: follows the system proxy (PAC included), the OS
+// certificate store and redirects. Returns { req, res }: `res` resolves with the response (a
+// readable stream). A connection that sends nothing for `idle` ms fails with 'délai dépassé'.
+function netGet(url, headers, idle = 60000) {
+  const req = net.request({ url, redirect: 'follow' });
+  req.setHeader('User-Agent', 'PangyaCloset');
+  for (const [k, v] of Object.entries(headers || {})) req.setHeader(k, v);
+  const res = new Promise((resolve, reject) => {
+    let timer = null, response = null;
+    const stop = () => clearTimeout(timer);
+    const arm = () => {
+      stop();
+      timer = setTimeout(() => {
+        const e = new Error('délai dépassé');
+        req.abort();
+        if (response) response.emit('error', e); else reject(e);
+      }, idle);
+    };
+    req.on('response', (r) => {
+      response = r; arm();
+      r.on('data', arm);
+      r.on('end', stop);
+      r.on('error', stop);
+      r.on('aborted', () => { stop(); r.emit('error', new Error('connexion coupée')); });
+      resolve(r);
+    });
+    req.on('error', (e) => { stop(); reject(e); });
+    req.on('abort', stop);
+    arm();
+  });
+  req.end();
+  return { req, res };
+}
+
+// The client download resumes by itself (HTTP Range) after a network drop, up to RETRIES times.
+const RETRIES = 6;
+
 function startDownload() {
   if (dl) return { ok: true };
   fs.mkdirSync(dlDir(), { recursive: true });
@@ -106,37 +167,47 @@ function startDownload() {
   const need = CLIENT.size - have + 2.2e9;
   const free = freeSpace(dlDir());
   if (free < need) return { ok: false, error: `Pas assez d'espace disque : ${(free / 1e9).toFixed(1)} Go libres, il faut environ ${(need / 1e9).toFixed(1)} Go.` };
-
-  const state = { received: have, total: CLIENT.size, speed: 0, last: Date.now(), lastBytes: have, req: null };
+  const state = { received: have, total: CLIENT.size, speed: 0, last: Date.now(), lastBytes: have, req: null, tries: 0, tick: null };
   dl = state;
-  const headers = { Authorization: CLIENT.auth, 'User-Agent': 'PangyaCloset' };
+  state.tick = setInterval(() => progress(state), 250);
+  request(state);
+  progress(state);
+  return { ok: true };
+}
+
+function request(state) {
+  const have = Math.max(0, size(partPath()));
+  state.received = have;
+  const headers = { Authorization: CLIENT.auth };
   if (have > 0) headers.Range = `bytes=${have}-`;
-  const req = https.get(CLIENT.url, { headers }, (res) => {
-    if (res.statusCode === 416 && have > 0) { // the part is already complete
-      res.resume(); finish(state); return;
-    }
+  const { req, res: pending } = netGet(CLIENT.url, headers);
+  state.req = req;
+  const retry = (text) => {
+    if (dl !== state) return;
+    if (++state.tries > RETRIES) { fail(state, text); return; }
+    setTimeout(() => { if (dl === state) request(state); }, Math.min(30000, 2000 * 2 ** (state.tries - 1)));
+  };
+  pending.then((res) => {
+    if (dl !== state) { req.abort(); return; }
+    if (res.statusCode === 416 && have > 0) { res.resume(); finish(state); return; } // the part is already complete
+    if (res.statusCode >= 500) { res.resume(); retry(`Le serveur a répondu ${res.statusCode}. Réessaie plus tard ou ouvre la page du lien.`); return; }
     if (res.statusCode !== 200 && res.statusCode !== 206) {
       res.resume(); fail(state, `Le serveur a répondu ${res.statusCode}. Réessaie plus tard ou ouvre la page du lien.`); return;
     }
     const append = res.statusCode === 206;
     if (!append) state.received = 0; // the server ignored Range: start over
     const out = fs.createWriteStream(partPath(), { flags: append ? 'a' : 'w' });
-    const tick = setInterval(() => progress(state), 250);
-    res.on('data', (c) => { state.received += c.length; });
-    res.on('error', (e) => { clearInterval(tick); out.end(); fail(state, 'Connexion coupée : ' + e.message); });
+    let broken = null;
+    res.on('data', (c) => { state.received += c.length; state.tries = 0; });
+    res.on('error', (e) => { broken = e; out.end(); });
     res.pipe(out);
     out.on('finish', () => {
-      clearInterval(tick);
       if (dl !== state) return; // paused or cancelled
       if (size(partPath()) >= CLIENT.size) finish(state);
-      else fail(state, 'Téléchargement interrompu avant la fin. Clique sur Reprendre.');
+      else retry('Connexion coupée' + (broken ? ' : ' + broken.message : '') + '. Clique sur Reprendre.');
     });
-    out.on('error', (e) => { clearInterval(tick); fail(state, "Écriture impossible : " + e.message); });
-  });
-  req.on('error', (e) => { if (dl === state) fail(state, 'Connexion impossible : ' + e.message); });
-  state.req = req;
-  progress(state);
-  return { ok: true };
+    out.on('error', (e) => fail(state, 'Écriture impossible : ' + e.message));
+  }, (e) => retry('Connexion impossible : ' + e.message));
 }
 
 function progress(s) {
@@ -154,6 +225,7 @@ function progress(s) {
 function finish(s) {
   if (dl !== s) return;
   dl = null;
+  clearInterval(s.tick);
   if (win) win.setProgressBar(-1);
   if (size(partPath()) !== CLIENT.size) { fail(s, 'Fichier téléchargé incomplet (taille inattendue). Relance le téléchargement.'); return; }
   try { fs.renameSync(partPath(), zipPath()); } catch (e) { fail(s, 'Impossible de finaliser le fichier : ' + e.message); return; }
@@ -164,7 +236,8 @@ function finish(s) {
 function fail(s, text) {
   if (dl !== s) return;
   dl = null;
-  try { s.req.destroy(); } catch (e) { /* closed */ }
+  clearInterval(s.tick);
+  try { s.req.abort(); } catch (e) { /* closed */ }
   if (win) win.setProgressBar(1, { mode: 'error' });
   send('dl:error', { text, state: clientState() });
 }
@@ -172,7 +245,7 @@ function fail(s, text) {
 function stopDownload(cancel) {
   const s = dl;
   dl = null;
-  if (s) { try { s.req.destroy(); } catch (e) { /* closed */ } }
+  if (s) { clearInterval(s.tick); try { s.req.abort(); } catch (e) { /* closed */ } }
   if (win) win.setProgressBar(-1);
   if (cancel) setTimeout(() => fs.rmSync(partPath(), { force: true }), 300);
   return clientState();
@@ -202,26 +275,12 @@ function newer(a, b) { // a > b
   return false;
 }
 
-// GET with redirects (release assets redirect to another host).
-function httpsGet(url, headers, redirects = 5) {
-  return new Promise((resolve, reject) => {
-    const req = https.get(url, { headers: { 'User-Agent': 'PangyaCloset', ...headers } }, (res) => {
-      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects > 0) {
-        res.resume();
-        resolve(httpsGet(new URL(res.headers.location, url).href, headers, redirects - 1));
-        return;
-      }
-      resolve(res);
-    });
-    req.on('error', reject);
-    req.setTimeout(30000, () => req.destroy(new Error('délai dépassé')));
-  });
-}
-
 function pickAsset(assets) {
   const plat = process.platform;
-  const re = plat === 'win32' ? /^Pangya-Closet-Setup-.+\.exe$/
-    : plat === 'darwin' ? new RegExp(`-mac-${process.arch}\\.dmg$`)
+  // an x64 build emulated on an ARM machine (Rosetta, Windows on ARM) moves to the native build
+  const arch = app.runningUnderARM64Translation ? 'arm64' : process.arch;
+  const re = plat === 'win32' ? (arch === 'arm64' ? /^Pangya-Closet-arm64-Setup-.+\.exe$/ : /^Pangya-Closet-Setup-.+\.exe$/)
+    : plat === 'darwin' ? new RegExp(`-mac-${arch}\\.dmg$`)
     : /-linux-x86_64\.AppImage$/;
   return (assets || []).find((a) => re.test(a.name)) || null;
 }
@@ -231,12 +290,12 @@ const canInstall = () => app.isPackaged && (process.platform !== 'linux' || !!pr
 
 async function checkUpdate(force) {
   if (!force && upd.info && Date.now() - upd.checkedAt < 3600e3) return upd.info;
-  const res = await httpsGet(`https://api.github.com/repos/${UPDATE.owner}/${UPDATE.repo}/releases/latest`,
-    { Accept: 'application/vnd.github+json' });
+  const res = await netGet(`https://api.github.com/repos/${UPDATE.owner}/${UPDATE.repo}/releases/latest`,
+    { Accept: 'application/vnd.github+json' }, 30000).res;
   let body = '';
-  res.setEncoding('utf8');
-  for await (const c of res) body += c;
+  for await (const c of res) body += c.toString('utf8');
   if (res.statusCode === 404) throw new Error('aucune version publiée');
+  if (res.statusCode === 403 || res.statusCode === 429) throw new Error('GitHub limite les vérifications depuis ce réseau, réessaie dans une heure');
   if (res.statusCode !== 200) throw new Error(`GitHub a répondu ${res.statusCode}`);
   const rel = JSON.parse(body);
   const version = String(rel.tag_name || '').replace(/^v/, '');
@@ -259,9 +318,11 @@ async function downloadUpdate() {
   fs.mkdirSync(updDir(), { recursive: true });
   const file = path.join(updDir(), a.name);
   if (upd.file === file && size(file) === a.size) return { ok: true };
-  const res = await httpsGet(a.url, { Accept: 'application/octet-stream' });
-  if (res.statusCode !== 200) { res.resume(); throw new Error(`le serveur a répondu ${res.statusCode}`); }
-  upd.req = res;
+  const { req, res: pending } = netGet(a.url, { Accept: 'application/octet-stream' }, 30000);
+  upd.req = req;
+  let res;
+  try { res = await pending; } catch (e) { upd.req = null; throw e; }
+  if (res.statusCode !== 200) { upd.req = null; res.resume(); throw new Error(`le serveur a répondu ${res.statusCode}`); }
   const hash = require('crypto').createHash('sha256');
   const out = fs.createWriteStream(file + '.part');
   let got = 0, lastSent = 0;
@@ -273,7 +334,7 @@ async function downloadUpdate() {
         if (now - lastSent > 200) { lastSent = now; send('up:progress', { received: got, total: a.size }); if (win) win.setProgressBar(got / a.size); }
       });
       res.on('error', reject);
-      res.on('close', () => { if (!res.complete) reject(new Error('téléchargement annulé')); });
+      req.on('abort', () => reject(new Error('téléchargement annulé')));
       out.on('error', reject);
       out.on('finish', resolve);
       res.pipe(out);
@@ -297,7 +358,7 @@ async function downloadUpdate() {
   return { ok: true };
 }
 
-function installUpdate() {
+async function installUpdate() {
   const file = upd.file;
   if (!file || !fs.existsSync(file)) throw new Error("la mise à jour n'est pas téléchargée");
   if (!canInstall()) throw new Error("installation impossible depuis cette version de l'app");
@@ -309,9 +370,18 @@ function installUpdate() {
   } else if (process.platform === 'linux') {
     const target = process.env.APPIMAGE;
     const tmp = target + '.new';
-    fs.copyFileSync(file, tmp);
-    fs.chmodSync(tmp, 0o755);
-    fs.renameSync(tmp, target);
+    try {
+      await fs.promises.copyFile(file, tmp);
+      await fs.promises.chmod(tmp, 0o755);
+      await fs.promises.rename(tmp, target);
+    } catch (e) {
+      fs.rmSync(tmp, { force: true });
+      if (['EACCES', 'EPERM', 'EROFS'].includes(e.code)) {
+        shell.showItemInFolder(file);
+        throw new Error(`le dossier de l'app (${path.dirname(target)}) est en lecture seule : remplace le fichier AppImage à la main par celui qui vient de s'ouvrir`);
+      }
+      throw e;
+    }
     fs.rmSync(file, { force: true });
     app.relaunch({ execPath: target, args: [] });
     app.exit(0);
@@ -328,13 +398,15 @@ ipcMain.handle('update:check', async (e, force) => {
 ipcMain.handle('update:download', async () => {
   try { return await downloadUpdate(); } catch (err) { return { ok: false, error: err.message }; }
 });
-ipcMain.handle('update:cancel', () => { if (upd.req) upd.req.destroy(); return { ok: true }; });
-ipcMain.handle('update:install', () => {
-  try { return installUpdate(); } catch (err) { return { ok: false, error: err.message }; }
+ipcMain.handle('update:cancel', () => { if (upd.req) upd.req.abort(); return { ok: true }; });
+ipcMain.handle('update:install', async () => {
+  try { return await installUpdate(); } catch (err) { return { ok: false, error: err.message }; }
 });
 ipcMain.handle('update:openPage', () => shell.openExternal(upd.info && upd.info.page
   ? upd.info.page : `https://github.com/${UPDATE.owner}/${UPDATE.repo}/releases`));
 
+ipcMain.handle('gpu:get', () => ({ noGpu: !!gpuPrefs().noGpu }));
+ipcMain.handle('gpu:set', (e, noGpu) => { setGpuPrefs({ ...gpuPrefs(), noGpu: !!noGpu }); app.relaunch(); app.exit(0); });
 ipcMain.handle('client:state', () => clientState());
 ipcMain.handle('client:download', () => startDownload());
 ipcMain.handle('client:pause', () => stopDownload(false));
@@ -352,15 +424,26 @@ ipcMain.handle('app:confirm', (e, msg) => dialog.showMessageBoxSync(win, { type:
 
 // ---------- window ----------
 function createWindow() {
+  // never bigger than the screen (1366x768 laptops at 125 % only give about 1090x610)
+  const wa = screen.getPrimaryDisplay().workAreaSize;
+  const small = wa.width < 1600 || wa.height < 950;
   win = new BrowserWindow({
-    width: 1600, height: 950, minWidth: 1200, minHeight: 680,
+    width: Math.min(1600, wa.width), height: Math.min(950, wa.height),
+    minWidth: Math.min(1000, wa.width), minHeight: Math.min(600, wa.height),
     title: 'Pangya Closet', backgroundColor: '#eef1f7', show: false,
     // no title bar (Windows and macOS): the pages draw their own controls (web/chrome.js)
     frame: false, thickFrame: true, roundedCorners: true, fullscreenable: true,
     icon: path.join(WEB, 'viewer', 'app.ico'),
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false },
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => { if (small) win.maximize(); win.show(); });
+  // a crashed or killed page (out of memory, GPU reset) reloads instead of staying blank
+  win.webContents.on('render-process-gone', (e, d) => {
+    if (d.reason === 'clean-exit') return;
+    const r = dialog.showMessageBoxSync(win, { type: 'error', buttons: ['Recharger', 'Quitter'], defaultId: 0, cancelId: 1,
+      message: "La page de l'app s'est arrêtée (" + d.reason + ').', detail: 'Recharger rouvre le Closet. Pense à enregistrer tes looks dans l\'onglet Looks.' });
+    if (r === 0) win.reload(); else app.quit();
+  });
   win.on('focus', () => win.flashFrame(false));
   for (const ev of ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) win.on(ev, () => send('win:state', winState()));
   // links to other sites open in the default browser

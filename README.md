@@ -415,5 +415,5 @@ the installer of its system (size and the release asset's sha256 checked) and th
 "Ignorer cette version" stays quiet until a newer release. The update relies on the asset names of
 the release workflow: keep them if you change `artifactName`.
 
-`tools/site_test.js` checks the JS ports in `app/web/lib` against the Python outputs with Node
+`tools/app_lib_test.js` checks the JS ports in `app/web/lib` against the Python outputs with Node
 (`zip`, `pak`, `pet`, `apet` tests).

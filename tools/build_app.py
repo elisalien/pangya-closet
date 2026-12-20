@@ -23,6 +23,13 @@ def main():
     src = os.path.join(ROOT, "viewer")
     vdir = os.path.join(WEB, "viewer")
     os.makedirs(vdir, exist_ok=True)
+    # start from a clean copy: files removed from viewer/ must not stay in the installers
+    # (boot.js is the app's own entry point, kept)
+    for name in os.listdir(vdir):
+        if name == "boot.js":
+            continue
+        q = os.path.join(vdir, name)
+        shutil.rmtree(q) if os.path.isdir(q) else os.remove(q)
     for name in os.listdir(src):
         if name in SKIP:
             continue

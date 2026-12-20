@@ -117,6 +117,8 @@
         <label><input type="checkbox" id="cc-o-cursor"><span>Curseurs kawaii<small>Pixel art pastel façon web 2000</small></span><i class="cc-sw"></i></label>
         <label><input type="checkbox" id="cc-o-sparkles"><span>Paillettes du curseur<small>Des étoiles tombent quand il bouge</small></span><i class="cc-sw"></i></label>
         <hr>
+        <label><input type="checkbox" id="cc-o-nogpu"><span>Mode compatibilité<small>Sans accélération graphique, si l'affichage plante. Redémarre l'app.</small></span><i class="cc-sw"></i></label>
+        <hr>
         <button class="cc-item" id="cc-full">Plein écran<kbd>${MAC ? '⌃⌘F' : 'F11'}</kbd></button>
         <button class="cc-item" id="cc-closet">Ouvrir le Closet<kbd>${MOD}O</kbd></button>
         <button class="cc-item" id="cc-manage">Gérer le client du jeu<kbd>${MOD}M</kbd></button>
@@ -149,6 +151,12 @@
     bind('cc-o-sparkles', 'sparkles', () => sparkles.enable(settings.sparkles));
     bind('cc-o-updates', 'updates', () => {});
     $('cc-check').onclick = () => { menu.hidden = true; updates.check(true); };
+    const nogpu = $('cc-o-nogpu');
+    C.gpu.get().then((g) => { nogpu.checked = g.noGpu; });
+    nogpu.onchange = async () => {
+      if (!(await C.confirm(nogpu.checked ? "Passer en mode compatibilité ? L'app redémarre sans accélération graphique (plus lent)." : "Réactiver l'accélération graphique ? L'app redémarre."))) { nogpu.checked = !nogpu.checked; return; }
+      C.gpu.set(nogpu.checked);
+    };
     updates.init();
     const setMax = (m) => { $('cc-max').innerHTML = m ? icon.restore : icon.max; $('cc-max').title = m ? 'Restaurer' : 'Agrandir'; };
     C.win.onState((s) => { setMax(s.maximized); $('cc-bar').style.display = s.fullscreen ? 'none' : ''; $('cc-drag').style.display = s.fullscreen ? 'none' : ''; });

@@ -85,10 +85,11 @@ jobs:
           v="${GITHUB_REF_NAME#v}"
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
           win="Pangya-Closet-Setup-$v.exe"
+          winarm="Pangya-Closet-arm64-Setup-$v.exe"
           arm="Pangya-Closet-$v-mac-arm64.dmg"
           intel="Pangya-Closet-$v-mac-x64.dmg"
           lin="Pangya-Closet-$v-linux-x86_64.AppImage"
-          for f in "$win" "$arm" "$intel" "$lin"; do
+          for f in "$win" "$winarm" "$arm" "$intel" "$lin"; do
             [ -f "out/$f" ] || { echo "::error::missing out/$f"; ls out; exit 1; }
           done
           cat > notes.md <<EOF
@@ -96,7 +97,8 @@ jobs:
 
           | Système | Installateur |
           |---|---|
-          | **Windows** 10 / 11 | [$win]($base/$win) |
+          | **Windows** 10 / 11 (PC classique, x64) | [$win]($base/$win) |
+          | **Windows** 11 sur ARM (Snapdragon, Surface Pro X…) | [$winarm]($base/$winarm) |
           | **macOS** 12+, Apple Silicon (M1 à M4) | [$arm]($base/$arm) |
           | **macOS** 12+, Intel | [$intel]($base/$intel) |
           | **Linux** x86_64 | [$lin]($base/$lin) |
@@ -105,7 +107,9 @@ jobs:
 
           - **Windows** : l'installateur n'est pas signé. Si SmartScreen s'affiche : « Informations complémentaires » puis « Exécuter quand même ».
           - **macOS** : ouvre le DMG et glisse Pangya Closet dans Applications. L'app n'est pas notarisée par Apple : au premier lancement, Réglages Système > Confidentialité et sécurité > « Ouvrir quand même ». Ou, une fois, dans le Terminal : \`xattr -dr com.apple.quarantine "/Applications/Pangya Closet.app"\`
-          - **Linux** : \`chmod +x $lin\` puis lance le fichier. Il faut FUSE 2 (\`libfuse2\` sur Ubuntu 22.04+).
+          - **Linux** : \`chmod +x $lin\` puis lance le fichier. Il faut FUSE 2 (\`libfuse2\` sur Ubuntu 22.04+) ; sans FUSE : \`./$lin --appimage-extract-and-run\`. Ubuntu 20.04+ / Debian 11+ ou équivalent.
+
+          Si l'affichage 3D plante ou reste noir (vieux pilote, machine virtuelle, bureau à distance) : roue des réglages en haut à droite > **Mode compatibilité**.
           EOF
           sed -i 's/^          //' notes.md
           cat notes.md

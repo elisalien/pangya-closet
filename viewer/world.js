@@ -9,7 +9,7 @@
 // Lighting: the presets of the Ambiance tab become an editable rig (sky / ground light, key light
 // with the shadow, fill, rim, each with colour, intensity, direction) plus coloured point lights.
 import * as THREE from 'three';
-import { bodyRestore, bodyStretch } from './body.js?v=2';
+import { bodyRestore, bodyStretch } from './body.js?v=20';
 
 const WORLD_KEY = 'pangya-closet.world';
 const LIGHT_KEY = 'pangya-closet.lighting';
@@ -21,7 +21,6 @@ const hex = (n) => '#' + new THREE.Color(n).getHexString();
 const rad = THREE.MathUtils.degToRad;
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode / full */ } };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- frozen copies of the materials ----------
 const isCanvas = (img) => (typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement)

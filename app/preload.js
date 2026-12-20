@@ -14,6 +14,10 @@ contextBridge.exposeInMainWorld('closet', {
   openPage: () => ipcRenderer.invoke('client:openPage'),
   showFolder: () => ipcRenderer.invoke('client:showFolder'),
   confirm: (msg) => ipcRenderer.invoke('app:confirm', msg),
+  gpu: {
+    get: () => ipcRenderer.invoke('gpu:get'),
+    set: (noGpu) => ipcRenderer.invoke('gpu:set', !!noGpu), // restarts the app
+  },
   update: {
     version: () => ipcRenderer.invoke('app:version'),
     check: (force) => ipcRenderer.invoke('update:check', !!force),

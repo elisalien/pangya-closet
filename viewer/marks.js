@@ -8,17 +8,13 @@
 // The stamps are painted here in the game's style: soft gradients, warm brown outlines,
 // white highlights, at about the texel density of the game's face textures.
 import * as THREE from 'three';
-import { TATTOO_STAMPS, COLOUR_STAMPS, TATTOOS, TATTOO_ZONES, INKS } from './tattoos.js?v=2';
+import { TATTOO_STAMPS, COLOUR_STAMPS, TATTOOS, TATTOO_ZONES, INKS, rng } from './tattoos.js?v=3';
 
 // tattoos of the whole body take a dozen: 32 vec3/vec4 x 7 arrays stays well under the
 // fragment uniform limit of desktop GPUs (1024 vectors)
 export const MAX_DECALS = 32;
 
 // ---------- stamps (painted once into one atlas) ----------
-function rng(seed) {
-  let s = seed >>> 0;
-  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-}
 function roundRect(g, x, y, w, h, r) {
   g.beginPath();
   g.moveTo(x + r, y);

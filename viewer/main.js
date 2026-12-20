@@ -10,12 +10,12 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { procItems, buildProc, jewelTexture, EARS } from './extras.js?v=72';
-import { decalUniforms, decalVertex, decalFragHead, decalFrag, marks, placeMarks, marksPanel, tattooPanel, makeup, makeupPanel, MAKEUP, faceMotion } from './marks.js?v=16';
-import { body, BODY_ZERO, bodySliders, bodyIsDefault, makeRig, applyBody, bodyRestore, bodyStretch, disposeBody } from './body.js?v=19';
-import { createWorld } from './world.js?v=6';
+import { decalUniforms, decalVertex, decalFragHead, decalFrag, marks, placeMarks, marksPanel, tattooPanel, makeup, makeupPanel, MAKEUP, faceMotion } from './marks.js?v=17';
+import { body, BODY_ZERO, bodySliders, bodyIsDefault, makeRig, applyBody, bodyRestore, bodyStretch, disposeBody } from './body.js?v=20';
+import { createWorld } from './world.js?v=7';
 import { exportModel, EXPORT_KINDS } from './export.js?v=8';
 import { EYES as IRIS_SHAPES, IRIS_STYLES, ART_SIZE, drawIrisLayers, IRIS_GLSL, irisThumb } from './irises.js?v=11';
-import { teeInit, teeItem, teeCuts, teeFind, teeWorn, teeRefresh, teePanel, teeSnapshot, teeRestore } from './tee.js?v=5';
+import { teeInit, teeItem, teeCuts, teeFind, teeWorn, teeRefresh, teePanel, teeSnapshot, teeRestore } from './tee.js?v=6';
 
 const SLOT_LABELS = {
   hair: 'Coiffure', hat: 'Chapeau', face: 'Visage', face_acc: 'Accessoire visage', top: 'Haut',
@@ -70,9 +70,31 @@ const PERF = {
 };
 const PERF_KEY = 'pangya-closet.perf';
 const perfSaved = (() => { try { return JSON.parse(localStorage.getItem(PERF_KEY)) || {}; } catch { return {}; } })();
+// WebGL 2 check before anything else, and the GPU name: software rendering (VM, remote desktop,
+// no driver, compatibility mode) and old integrated GPUs start in "light" when nothing is saved.
+const gpu = (() => {
+  const c = document.createElement('canvas');
+  const gl = c.getContext('webgl2');
+  if (!gl) return null;
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  const name = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+  const maxSize = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+  return { name, maxSize, weak: /SwiftShader|llvmpipe|softpipe|Basic Render|Microsoft Basic|Intel.*HD Graphics [2-5]\d{2,3}\b|Intel.*HD Graphics\s*$|GMA/i.test(name)
+    || (navigator.hardwareConcurrency || 8) <= 2 };
+})();
+if (!gpu) {
+  stage.innerHTML = `<div style="max-width:520px;margin:12vh auto;padding:24px;font:15px/1.5 system-ui,sans-serif;color:#334">
+    <h2 style="margin:0 0 8px">WebGL 2 indisponible</h2>
+    <p>Le Closet a besoin de WebGL 2 pour afficher les personnages en 3D, et cet appareil ne le propose pas.</p>
+    <ul><li>Mets à jour le pilote de la carte graphique.</li>
+    <li>Dans l'app : réglages (roue en haut à droite) &gt; <b>Mode compatibilité</b>.</li>
+    <li>Dans un navigateur : active l'accélération matérielle, ou essaie Chrome, Edge ou Firefox récents.</li></ul></div>`;
+  throw new Error('WebGL 2 indisponible sur cet appareil');
+}
 const perf = {
   name: PERF[new URLSearchParams(location.search).get('perf')] ? new URLSearchParams(location.search).get('perf')
-    : PERF[perfSaved.name] ? perfSaved.name : 'balanced',
+    : PERF[perfSaved.name] ? perfSaved.name : gpu.weak ? 'light' : 'balanced',
   spoutScreen: null,
 };
 perf.spoutScreen = ['full', 'reduced', 'mirror'].includes(perfSaved.spoutScreen) && perfSaved.name === perf.name
@@ -81,7 +103,7 @@ const startAA = PERF[perf.name].aa; // the context's antialiasing cannot change 
 
 // ---------- renderer / scene ----------
 // no preserveDrawingBuffer: captures read the canvas right after drawing it, in the same task
-const renderer = new THREE.WebGLRenderer({ antialias: startAA, alpha: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ antialias: startAA, alpha: true, powerPreference: perf.name === 'light' ? 'default' : 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, PERF[perf.name].dpr));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
@@ -91,6 +113,19 @@ renderer.shadowMap.type = PERF[perf.name].soft ? THREE.PCFSoftShadowMap : THREE.
 renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.needsUpdate = true;
 stage.prepend(renderer.domElement);
+// GPU reset (driver update, sleep, out of video memory): three.js rebuilds its state when the
+// context comes back; the shadow map, the thumbnails' context and the Spout buffers are redone here.
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  status('La carte graphique a été réinitialisée, reprise en cours…', true);
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  renderer.shadowMap.needsUpdate = true;
+  thumbRenderer?.dispose(); thumbRenderer = null;
+  readbackReset();
+  markDirty();
+  status('Affichage rétabli');
+});
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(28, 1, 0.01, 1000);
@@ -232,6 +267,19 @@ function renderFrame() {
   }
 }
 
+// coalesced to one per frame (window drags and the panel grip fire many events)
+let resizeQueued = false;
+function queueResize() {
+  if (resizeQueued) return;
+  resizeQueued = true;
+  requestAnimationFrame(() => {
+    resizeQueued = false;
+    // follows a move to a screen with another pixel density
+    const dpr = Math.min(devicePixelRatio, PERF[perf.name].dpr);
+    if (renderer.getPixelRatio() !== dpr) renderer.setPixelRatio(dpr);
+    resize();
+  });
+}
 function resize() {
   markDirty();
   spout.mirrorStale = true; // the canvas is cleared when its size changes
@@ -246,7 +294,7 @@ function resize() {
   if (shift) camera.setViewOffset(w, h, -shift, 0, w, h); else camera.clearViewOffset();
   camera.updateProjectionMatrix();
 }
-addEventListener('resize', resize);
+addEventListener('resize', queueResize);
 
 // ---------- frame pacing ----------
 // true when a frame is due for a target rate (0 = every tick). Keeps the average rate exact on a
@@ -259,8 +307,8 @@ function paced(pace, now, fps) {
   return true;
 }
 // The screen is only redrawn when something can have changed: animation playing, camera moving,
-// a control touched in the last 0.6 s, a time-based effect (grain, CRT), or 5 times a second
-// anyway (textures that finish loading, etc.).
+// a control touched in the last 0.6 s, a time-based effect (grain, CRT), a texture or model that
+// finished loading, or once a second anyway.
 const screenPace = { next: 0, last: 0, dirtyUntil: 0, frames: 0 };
 function markDirty() { screenPace.dirtyUntil = performance.now() + 600; }
 controls.addEventListener('change', markDirty);
@@ -269,7 +317,7 @@ for (const ev of ['pointerdown', 'pointerup', 'wheel', 'input', 'change', 'click
 }
 function screenWanted(now) {
   const live = (state?.action && !state.action.paused) || world.animating() || now < screenPace.dirtyUntil
-    || fxState.grain.on || fxState.crt.on || now - screenPace.last > 200;
+    || fxState.grain.on || fxState.crt.on || now - screenPace.last > 1000;
   if (!live) return false;
   let fps = PERF[perf.name].screenFps;
   if (spout.on && perf.spoutScreen === 'reduced') fps = Math.min(fps || 30, 30);
@@ -531,7 +579,7 @@ function spoutStop() {
 async function spoutInit() {
   let info = {};
   try { info = await fetch('/api/spout', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {})); } catch { /* static server */ }
-  if (!info.spout) return; // no Spout relay (python -m http.server or the public site): keep the controls hidden
+  if (!info.spout) return; // no Spout relay (python -m http.server, or the desktop app): keep the controls hidden
   spout.port = info.port;
   spout.name = info.name;
   Object.assign(window.__viewer, { spout, spoutFrame, renderFrame }); // console debugging
@@ -649,18 +697,22 @@ const gltfLoader = new GLTFLoader();
 const texLoaders = { tga: new TGALoader(), dds: new DDSLoader(), def: new THREE.TextureLoader() };
 const gltfCache = new Map();
 const texCache = new Map();
-const loadGLB = (u) => { if (!gltfCache.has(u)) gltfCache.set(u, gltfLoader.loadAsync(url(u))); return gltfCache.get(u); };
+const ANISO = { light: 2, balanced: 4, quality: 8 };
+const loadGLB = (u) => {
+  if (!gltfCache.has(u)) gltfCache.set(u, gltfLoader.loadAsync(url(u)).then((g) => { markDirty(); return g; }));
+  return gltfCache.get(u);
+};
 
 function loadTexture(path) {
   if (!path) return null;
   if (!texCache.has(path)) {
     const ext = path.split('.').pop().toLowerCase();
     const loader = texLoaders[ext] || texLoaders.def;
-    const tex = loader.load(url(path), undefined, undefined, () => console.warn('texture manquante', path));
+    const tex = loader.load(url(path), () => markDirty(), undefined, () => console.warn('texture manquante', path));
     tex.flipY = false; // PangYa UVs use a top-left origin, like glTF
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
+    tex.anisotropy = ANISO[perf.name];
     texCache.set(path, tex);
   }
   return texCache.get(path);
@@ -1566,6 +1618,13 @@ function maskData(tex) {
 }
 // skin marks and stickers (marks.js): placed on the bind-pose face and body of the character.
 // The irises give the face frame; until their masks are loaded, the face's bounding box does.
+// slider drags fire many input events: the marks are placed once per frame
+let marksQueued = false;
+function queueMarks() {
+  if (marksQueued) return;
+  marksQueued = true;
+  requestAnimationFrame(() => { marksQueued = false; updateMarks(); });
+}
 function updateMarks(tries = 0) {
   if (!state) return;
   clearTimeout(updateMarks.timer);
@@ -2562,7 +2621,6 @@ async function loadPiece(item) {
 // same animations (same names). A hairstyle of another character keeps its owner's strand
 // bones (renamed name@owner): each frame they take the owner's keys of the clip playing here.
 const ownerClips = new Map(); // owner folder -> Promise<Map(clip name -> clip)>
-const ownerTracks = new Map(); // owner|clip name|bone list -> [{ b, interp }]
 function ownerClipsOf(owner) {
   if (!ownerClips.has(owner)) {
     const oc = manifest.characters.find((c) => c.folder === owner);
@@ -2606,7 +2664,9 @@ function disposePiece(entry) {
     m.removeFromParent();
     m.userData.extraBones?.forEach((b) => b.removeFromParent());
     (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => x.dispose());
-    if (m.userData.hatGeo && !m.userData.bustGeo) m.geometry.dispose();
+    // procedural pieces own their geometry (rebuilt on each refit); GLB geometry stays cached
+    if ((entry.item?.proc || m.userData.hatGeo) && !m.userData.bustGeo) m.geometry.dispose();
+    m.skeleton?.dispose(); // bone texture of the per-piece skeleton
     disposeBody(m);
   });
 }
@@ -3242,6 +3302,13 @@ function followBody() {
     }
   }
 }
+// body sliders: the silhouette is rebuilt once per frame, not on every input event
+let bodyQueued = false;
+function queueBody() {
+  if (bodyQueued) return;
+  bodyQueued = true;
+  requestAnimationFrame(() => { bodyQueued = false; updateBody(true); });
+}
 function updateBody(refit = false) {
   if (!state?.rig) return;
   applyBody(state.rig, bodyPieces(), state.bones, state.root);
@@ -3268,7 +3335,7 @@ function bodyPanel() {
     const show = () => { o.textContent = (body[k] > 0 ? '+' : '') + Math.round(body[k] * 100); };
     r.value = body[k];
     show();
-    r.oninput = () => { body[k] = +r.value; show(); updateBody(true); scheduleCommit(); };
+    r.oninput = () => { body[k] = +r.value; show(); queueBody(); scheduleCommit(); };
     r.ondblclick = () => { r.value = 0; r.oninput(); };
     rows.push(() => { r.value = body[k]; show(); });
     panel.appendChild(row);
@@ -3840,8 +3907,7 @@ function buildSections() {
       const skinHex = '#' + new THREE.Color(r.x, r.y, r.z).getHexString();
       if (markZone === 'face') {
         box.appendChild(section('maquillage', 'Maquillage', makeupPanel(skinHex, (rebuild) => {
-          updateMarks();
-          if (rebuild) buildSections();
+          if (rebuild) { updateMarks(); buildSections(); } else queueMarks(); // sliders: once per frame
           scheduleCommit();
         })));
       }
@@ -4111,7 +4177,8 @@ async function pumpThumbs() {
 }
 function ensureThumbRenderer() {
   if (thumbRenderer) return;
-  thumbRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+  // no preserveDrawingBuffer: toDataURL runs right after the render, in the same task
+  thumbRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   thumbRenderer.setSize(160, 160);
   thumbRenderer.outputColorSpace = THREE.SRGBColorSpace;
 }
@@ -4404,7 +4471,6 @@ function adjustPanel(slot) {
   }
   const reset = document.createElement('button');
   reset.className = 'pill small';
-  reset.textContent = 'Position automatique';
   reset.textContent = state.equipped[slot]?.item.proc?.kind === 'piercings' ? 'Taille par défaut' : 'Position automatique';
   reset.onclick = () => {
     const { side, spots } = state.adjust[slot] || {};
@@ -4985,7 +5051,10 @@ function capture() {
   const old = renderer.getPixelRatio();
   const wasPhoto = document.body.classList.contains('photo');
   document.body.classList.add('photo'); // no panel offset in the picture
-  renderer.setPixelRatio(old * scale);
+  // never past the GPU's largest drawing buffer (8192 px on older Intel and software rendering):
+  // beyond it the picture would come out cropped
+  const big = Math.max(stage.clientWidth, stage.clientHeight) * old;
+  renderer.setPixelRatio(old * Math.max(1, Math.min(scale, gpu.maxSize / big)));
   resize();
   renderFrame();
   const a = document.createElement('a');
@@ -5568,7 +5637,9 @@ for (const ev of ['click', 'input', 'change']) $('panel').addEventListener(ev, s
 document.querySelectorAll('.rail .tab[data-tab="world"], .rail .tab[data-tab="mood"], .rail .tab[data-tab="looks"]').forEach((t) => {
   t.onclick = () => showPane(t.dataset.tab);
 });
-$('filter').oninput = () => { buildChips(); buildItems(); };
+// rebuilt once typing pauses, not on every key
+let filterTimer = 0;
+$('filter').oninput = () => { clearTimeout(filterTimer); filterTimer = setTimeout(() => { buildChips(); buildItems(); }, 120); };
 $('filter-clear').onclick = (e) => {
   e.preventDefault();
   $('filter').value = '';
@@ -5685,7 +5756,7 @@ addEventListener('keydown', (e) => {
   else if (k === ' ') { if (t.matches?.('button:focus-visible, summary:focus-visible')) return; e.preventDefault(); togglePlay(); }
   else if (k === 'ArrowRight' || k === 'ArrowLeft') { e.preventDefault(); stepItem(k === 'ArrowRight' ? 1 : -1); }
   else if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); stepSlot(k === 'ArrowDown' ? 1 : -1); }
-  else if (k === '1' || k === '2' || k === '3') pickOption('view', ['full', 'bust', 'face'][+k - 1]);
+  else if (/^(Digit|Numpad)[123]$/.test(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) pickOption('view', ['full', 'bust', 'face'][+e.code.slice(-1) - 1]); // physical keys: AZERTY too
   else if (k === 'n' || k === 'N') world.addFromLive()?.catch(fail);
 });
 
@@ -5924,6 +5995,11 @@ function blinkTick(now) {
 // one frame: animation, screen (skipped while hidden) and Spout output
 function step(now, screen = true) {
   if (recording) return; // exportVideo draws the frames itself
+  const mirror = screen && spout.on && perf.spoutScreen === 'mirror' && spout.rendered > 0;
+  const drawScreen = screen && !mirror && screenWanted(now);
+  // no frame to draw (frame cap on a fast display, idle, hidden): skip the animation work, the
+  // clock carries the elapsed time to the next drawn frame
+  if (!drawScreen && !spout.on) { controls.update(); return; }
   const dt = Math.min(clock.getDelta(), 0.25);
   if (state?.mixer) { crossfadeLoop(); bodyRestore(state.rig); state.mixer.update(dt); ownerHairPose(); bodyStretch(state.rig); }
   window.__viewer.afterAnim?.(dt); // webcam body tracking (bodytrack.js), over the animation
@@ -5941,8 +6017,7 @@ function step(now, screen = true) {
   controls.update();
   renderer.shadowMap.needsUpdate = true; // used by the first render of this tick, shared by the others
   spoutPump();
-  const mirror = screen && spout.on && perf.spoutScreen === 'mirror' && spout.rendered > 0;
-  if (screen && !mirror && screenWanted(now)) {
+  if (drawScreen) {
     renderFrame();
     screenPace.last = now;
     screenPace.frames++;

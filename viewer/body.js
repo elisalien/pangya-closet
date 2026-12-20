@@ -134,8 +134,6 @@ function measureGirth(rig, meshes, H) {
 // Both moves are linear in the slider: they are computed once per outfit, a drag only blends.
 const TH = 135 * Math.PI / 180, NT = 141, NY = 85;
 const BUST = { up: 0.36, dn: 0.44, pmax: 2.5 };
-// per character: where the chest ends, in chest heights over (up) and under (dn) the breasts
-const BUST_TUNE = {};
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 // The breasts: the front-most vertices of the body top on each side, between the bottom of the
@@ -157,7 +155,7 @@ function findBust(meshes, s2, neck, arm, folder) {
   const pts = best.flatMap((b) => b.sort((u, v) => u[2] - v[2]).slice(0, 3));
   const avg = (c) => pts.reduce((a, q) => a + q[c], 0) / pts.length;
   const cx = avg(0), cy = avg(1), az = avg(2);
-  const tune = { ...BUST, ...BUST_TUNE[folder] };
+  const tune = BUST;
   // middle of the torso, front to back, low and high on the chest
   const mid = (yc) => {
     let lo = Infinity, hi = -Infinity;

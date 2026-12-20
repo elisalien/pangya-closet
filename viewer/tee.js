@@ -416,28 +416,40 @@ function releaseLater(tex) {
     if (!used) tex.dispose();
   }, 2000);
 }
-// fills the pixels of alpha 0 from their covered neighbours, `passes` pixels deep, then opaque
+// fills the pixels of alpha 0 from their covered neighbours, `passes` pixels deep, then opaque.
+// Only the border of the covered area is visited on each pass (not the whole 1024² buffer).
 function dilate(buf, S, passes) {
-  const a = new Uint8Array(S * S);
-  for (let i = 0; i < S * S; i++) a[i] = buf[i * 4 + 3] > 0 ? 1 : 0;
-  for (let p = 0; p < passes; p++) {
-    const next = a.slice();
-    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-      const i = y * S + x;
-      if (a[i]) continue;
+  const N = S * S;
+  const a = new Uint8Array(N); // 1 = covered
+  for (let i = 0; i < N; i++) a[i] = buf[i * 4 + 3] > 0 ? 1 : 0;
+  const seen = new Uint32Array(N); // pass number + 1 a pixel was queued in
+  let front = [];
+  const queue = (i, p) => { if (!a[i] && seen[i] !== p + 1) { seen[i] = p + 1; front.push(i); } };
+  const around = (i, p) => {
+    const x = i % S;
+    if (x + 1 < S) queue(i + 1, p);
+    if (x > 0) queue(i - 1, p);
+    if (i + S < N) queue(i + S, p);
+    if (i >= S) queue(i - S, p);
+  };
+  for (let i = 0; i < N; i++) if (a[i]) around(i, 0);
+  for (let p = 0; p < passes && front.length; p++) {
+    const cur = front, filled = [];
+    front = [];
+    for (const i of cur) {
+      const x = i % S;
       let r = 0, g = 0, b = 0, n = 0;
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const X = x + dx, Y = y + dy;
-        if (X < 0 || Y < 0 || X >= S || Y >= S) continue;
-        const j = Y * S + X;
-        if (!a[j]) continue;
-        r += buf[j * 4]; g += buf[j * 4 + 1]; b += buf[j * 4 + 2]; n++;
-      }
-      if (n) { buf[i * 4] = r / n; buf[i * 4 + 1] = g / n; buf[i * 4 + 2] = b / n; next[i] = 1; }
+      const add = (j) => { if (a[j]) { r += buf[j * 4]; g += buf[j * 4 + 1]; b += buf[j * 4 + 2]; n++; } };
+      if (x + 1 < S) add(i + 1);
+      if (x > 0) add(i - 1);
+      if (i + S < N) add(i + S);
+      if (i >= S) add(i - S);
+      if (n) { buf[i * 4] = r / n; buf[i * 4 + 1] = g / n; buf[i * 4 + 2] = b / n; filled.push(i); }
     }
-    a.set(next);
+    for (const i of filled) a[i] = 1; // covered from the next pass on, like a full sweep
+    for (const i of filled) around(i, p + 1);
   }
-  for (let i = 0; i < S * S; i++) buf[i * 4 + 3] = 255;
+  for (let i = 0; i < N; i++) buf[i * 4 + 3] = 255;
 }
 function setMap(t, tex) {
   for (const { mesh, mi } of t.parts) {
@@ -503,7 +515,6 @@ export function teeRefresh() {
   }
   host.dirty?.();
 }
-export const teeIsWorn = () => ui.worn;
 
 // ---------- looks ----------
 export function teeSnapshot() {
