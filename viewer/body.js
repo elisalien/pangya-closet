@@ -567,6 +567,8 @@ function keyOf(b) {
 export function applyBody(rig, pieces, bones, root) {
   if (!rig) return;
   const Dw = new Map(), lengths = new Map();
+  // D of each deformed bone, in its own frame: things hung on a bone (bracelets) follow it
+  rig.D = new Map();
   for (const [name, k] of Object.entries(RIG)) {
     if (!rig.B.has(name)) continue;
     const l = 1 + (k.h || 0) * body.height;
@@ -583,6 +585,7 @@ export function applyBody(rig, pieces, bones, root) {
       t * a.y * a.x, r + t * a.y * a.y, t * a.y * a.z, 0,
       t * a.z * a.x, t * a.z * a.y, r + t * a.z * a.z, 0,
       0, 0, 0, 1);
+    rig.D.set(name, D);
     Dw.set(name, rig.B.get(name).clone().multiply(D).multiply(rig.Binv.get(name)));
     if (l !== 1) lengths.set(name, l);
   }

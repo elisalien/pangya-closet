@@ -49,6 +49,10 @@
       "identity": "-",
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Le mode VTuber fait bouger la bouche du perso avec ta voix. Le son n'est ni enregistré ni envoyé.",
+        "NSCameraUsageDescription": "Le mode VTuber fait suivre tes mouvements (buste, cou, bras) au perso. L'image n'est ni enregistrée ni envoyée."
+      },
       "artifactName": "Pangya-Closet-${version}-mac-${arch}.${ext}"
     },
     "dmg": {

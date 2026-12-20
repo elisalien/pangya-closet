@@ -9,11 +9,13 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
-import { procItems, buildProc, jewelTexture } from './extras.js?v=56';
-import { decalUniforms, decalVertex, decalFragHead, decalFrag, marks, placeMarks, marksPanel, makeup, makeupPanel, MAKEUP } from './marks.js?v=13';
-import { body, BODY_ZERO, bodySliders, bodyIsDefault, makeRig, applyBody, bodyRestore, bodyStretch, disposeBody } from './body.js?v=18';
-import { createWorld } from './world.js?v=4';
-import { exportModel, EXPORT_KINDS } from './export.js?v=7';
+import { procItems, buildProc, jewelTexture, EARS } from './extras.js?v=72';
+import { decalUniforms, decalVertex, decalFragHead, decalFrag, marks, placeMarks, marksPanel, tattooPanel, makeup, makeupPanel, MAKEUP, faceMotion } from './marks.js?v=16';
+import { body, BODY_ZERO, bodySliders, bodyIsDefault, makeRig, applyBody, bodyRestore, bodyStretch, disposeBody } from './body.js?v=19';
+import { createWorld } from './world.js?v=6';
+import { exportModel, EXPORT_KINDS } from './export.js?v=8';
+import { EYES as IRIS_SHAPES, IRIS_STYLES, ART_SIZE, drawIrisLayers, IRIS_GLSL, irisThumb } from './irises.js?v=11';
+import { teeInit, teeItem, teeCuts, teeFind, teeWorn, teeRefresh, teePanel, teeSnapshot, teeRestore } from './tee.js?v=5';
 
 const SLOT_LABELS = {
   hair: 'Coiffure', hat: 'Chapeau', face: 'Visage', face_acc: 'Accessoire visage', top: 'Haut',
@@ -137,6 +139,8 @@ const world = createWorld({
   // equips done, then a moment for the fits and skin marks
   settle: async () => { while (pendingEquips) await new Promise((r) => setTimeout(r, 50)); await new Promise((r) => setTimeout(r, 400)); },
   loadClips: (char) => (char.animations ? loadGLB(char.animations).then((g) => g.animations) : Promise.resolve([])),
+  motionNames: (char) => motionNamesFor(char), // own clips, then the ones borrowed from the others
+  borrowClip: (char, name) => borrowClip(char, name),
   bindPose: (root, char) => loadGLB(char.skeleton).then((g) => {
     const byName = new Map();
     root.traverse((o) => { if (!byName.has(o.name)) byName.set(o.name, o); });
@@ -148,7 +152,7 @@ const world = createWorld({
   frameScene: () => { if (state) { fitRig(state.root); setView('full'); } },
 });
 
-window.__viewer = { scene, camera, controls, renderFrame, get state() { return state; }, get manifest() { return manifest; }, get blink() { return blink; }, equip: (...a) => equip(...a), loadCharacter: (c) => loadCharacter(c), headFit: (a, b) => headFit(a, b), tick: (dt) => { crossfadeLoop(); bodyRestore(state.rig); state.mixer.update(dt); ownerHairPose(); bodyStretch(state.rig); }, body }; // console debugging
+window.__viewer = { scene, camera, controls, renderFrame, get state() { return state; }, get manifest() { return manifest; }, get blink() { return blink; }, equip: (...a) => equip(...a), loadCharacter: (c) => loadCharacter(c), headFit: (a, b) => headFit(a, b), setSkin: (h) => setSkin(h), tintFor: (k) => tintFor(k), get tints() { return tints; }, makeup, faceMotion: (eye, mouth) => { faceMotion(eye, mouth); markDirty(); }, markDirty: () => markDirty(), updateMarks: () => updateMarks(), get land() { return updateMarks.land; }, get skinTone() { return skinTone; }, get scalp() { return scalpUniforms; }, get renderer() { return renderer; }, get hairSkinK() { return hairSkinK; }, tick: (dt) => { crossfadeLoop(); bodyRestore(state.rig); state.mixer.update(dt); ownerHairPose(); bodyStretch(state.rig); }, body }; // console debugging
 
 // ---------- post-processing (photo effects) ----------
 const composer = new EffectComposer(renderer);
@@ -217,6 +221,7 @@ function applyFx() {
 }
 const fxActive = () => Object.values(fxState).some((f) => f.on);
 function renderFrame() {
+  updateHairSkinN();
   // selection ring and light bulbs of the World tab: on screen only, never in captures
   world.helpers(pane === 'world' && !document.body.classList.contains('photo'));
   if (fxActive()) {
@@ -691,17 +696,40 @@ function tintFor(key) {
   if (!tints.has(key)) tints.set(key, { color: { value: new THREE.Color('#ff3366') }, amount: { value: 0 }, hex: '#ff3366', base: { value: new THREE.Vector3(-1, 0, 0) } });
   return tints.get(key);
 }
+// back of the skull painted in the hair colour (addTint, skin textures): the face model's depth
+// along its front direction uScalpF (bind space; x = front, y = back), band (x..y = fade-in
+// along that depth, 0 = front, 1 = back; z = half width), colour = the hairstyle's own (linear,
+// w = on) unless the hair tint is set. See updateScalp.
+const scalpUniforms = {
+  uScalp: { value: new THREE.Vector4(1, 0, 0, 0) },
+  uScalpB: { value: new THREE.Vector4(0.55, 0.75, 1, 0) },
+  uScalpCol: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uScalpF: { value: new THREE.Vector3(0, 0, -1) },
+  uScalpTint: tintFor('hair').color,
+  uScalpTintAmt: tintFor('hair').amount,
+};
 // Eye colors: one per side (heterochromia). Side = sign of the bind-pose X of the vertex,
 // so it also works for faces whose texture holds one mirrored eye.
 const eyeTint = {
   linked: true,
   sides: [0, 1].map(() => ({ color: { value: new THREE.Color('#58b4ff') }, amount: { value: 0 }, hex: '#58b4ff' })),
 };
+// Iris style (irises.js): an anime iris drawn over the game's own, coloured with the eye colour
+// of each side. art: the drawn layers at the face's UV layout (DataTexture, rebuilt per
+// character and setting); base: the game iris colour (linear), used while no eye colour is set;
+// accent: colour of the light bottom of the iris (a two-tone gradient), off when amount is 0.
+const irisStyle = {
+  style: null, pupil: 1, glints: true, accentHex: null, key: '',
+  art: { value: null }, on: { value: 0 },
+  base: { value: new THREE.Color('#58b4ff') }, baseHex: '#58b4ff', measured: '',
+  accent: { value: new THREE.Color('#ffffff') }, accentAmt: { value: 0 },
+};
 // Skin tone: every texel close to the character's skin colour (skin textures, but also the
 // flat skin patches painted inside hair and clothing textures) is multiplied by target/ref.
 // The same test keeps those patches out of the hair and clothing tints.
 const skinTone = {
   ref: { value: new THREE.Vector3(0.98, 0.78, 0.63) }, // sRGB, measured per character
+  faceRef: { value: new THREE.Vector3(0.98, 0.86, 0.77) }, // sRGB, the face texture's skin
   target: { value: new THREE.Vector3(0.98, 0.78, 0.63) },
   amount: { value: 0 },
   hex: null,
@@ -713,10 +741,57 @@ const SKIN_PRESETS = [
 ];
 // most frequent colour of the character's hand / face texture = its base skin colour
 function measureSkin() {
-  const piece = state.base.hn || state.base.fc;
+  const out = modeSkin(state.base.hn || state.base.fc);
+  if (out) skinTone.ref.value.copy(out);
+  // the face is painted apart from the hands (its forehead often paler): the forehead skin
+  // painted in the hair textures matches it, so the hair tells skin apart with this one
+  skinTone.faceRef.value.copy(skinTone.ref.value);
+  measureForehead();
+}
+// median colour of the face texture under the forehead (upper front of the face model)
+function measureForehead(tries = 30) {
+  const fc = state.base.fc;
+  const m = fc?.meshes[0];
+  const mat = m && [].concat(m.material).find((x) => x.map);
+  const img = mat?.map?.image;
+  if (!img || !img.width) {
+    if (tries > 0) setTimeout(() => { if (state.base.fc === fc) measureForehead(tries - 1); }, 150);
+    return;
+  }
+  const sk = m.skeleton, hi = sk?.bones.findIndex((b) => b.name === 'Bip01_Head') ?? -1;
+  const uv = m.geometry.attributes.uv;
+  if (hi < 0 || !uv) return;
+  const fromBone = sk.boneInverses[hi].clone().multiply(m.bindMatrix).invert();
+  const front = new THREE.Vector3(0, 0, 1).transformDirection(fromBone);
+  const up = new THREE.Vector3(-1, 0, 0).transformDirection(fromBone);
+  const pa = m.geometry.attributes.position, na = m.geometry.attributes.normal;
+  const p = new THREE.Vector3(), n = new THREE.Vector3();
+  let lo = Infinity, top = -Infinity;
+  for (let i = 0; i < pa.count; i++) { const h = p.fromBufferAttribute(pa, i).dot(up); lo = Math.min(lo, h); top = Math.max(top, h); }
+  const W = Math.min(img.width, 256), H = Math.min(img.height, 256);
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, 0, 0, W, H);
+  const d = g.getImageData(0, 0, W, H).data;
+  const ch = [[], [], []];
+  for (let i = 0; i < pa.count; i++) {
+    const h = (p.fromBufferAttribute(pa, i).dot(up) - lo) / (top - lo);
+    if (h < 0.62 || h > 0.9 || n.fromBufferAttribute(na, i).dot(front) < 0.5) continue;
+    const u = ((uv.getX(i) % 1) + 1) % 1, v = ((uv.getY(i) % 1) + 1) % 1;
+    const k = (Math.min(H - 1, Math.floor(v * H)) * W + Math.min(W - 1, Math.floor(u * W))) * 4;
+    if (0.299 * d[k] + 0.587 * d[k + 1] + 0.114 * d[k + 2] < 120) continue; // hair painted on the face
+    for (let j = 0; j < 3; j++) ch[j].push(d[k + j]);
+  }
+  if (ch[0].length < 5) return;
+  const med = (a) => a.sort((x, y) => x - y)[a.length >> 1] / 255;
+  skinTone.faceRef.value.set(med(ch[0]), med(ch[1]), med(ch[2]));
+  markDirty();
+}
+function modeSkin(piece) {
   const map = piece?.meshes.flatMap((m) => [].concat(m.material)).find((x) => x.map?.image)?.map;
   const img = map?.image;
-  if (!img || !img.width) return;
+  if (!img || !img.width) return null;
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d', { willReadFrequently: true });
@@ -731,9 +806,23 @@ function measureSkin() {
   }
   let best = -1, n = 0;
   bins.forEach((v, k) => { if (v > n) { n = v; best = k; } });
-  if (best < 0) return;
+  if (best < 0) return null;
   const ch = (sh) => (((best >> sh) & 31) * 8 + 4) / 255;
-  skinTone.ref.value.set(ch(10), ch(5), ch(0));
+  return new THREE.Vector3(ch(10), ch(5), ch(0));
+}
+// forehead skin of each character as measureForehead finds it (skinTone.faceRef). A hairstyle of another
+// character paints its owner's skin in its hairline (forehead, temples, parting): that skin is
+// told apart and recoloured with the owner's reference, not the wearer's (see addTint).
+const SKIN_REF = {
+  male: '#d89d7b', female: '#fac5a6', a_azer: '#dca686', c_cesillia: '#f3caaa', d_max: '#f5c1a4', e_kooh: '#fdcaab',
+  g_arin: '#fcdcc4', h_kaz: '#e3ad8f', i_lucia: '#f8d0ba', j_nell: '#fdd7c0', k_spika: '#fcd5bd', mm_nuri: '#e7beaa',
+  ff_hana: '#f5c4ad', cc_cesillia: '#fbdbc7',
+};
+function ownerSkin(owner) {
+  const hex = SKIN_REF[owner];
+  if (!hex || owner === state?.char?.folder) return null;
+  const c = parseInt(hex.slice(1), 16);
+  return new THREE.Vector4((c >> 16 & 255) / 255, (c >> 8 & 255) / 255, (c & 255) / 255, 1);
 }
 
 // Nail polish (sRGB). Nails come from data/nails masks (tools/nail_masks.py).
@@ -761,11 +850,164 @@ function irisMask(texName, folder) {
   return t;
 }
 
+// the face materials with an iris mask (the game face of the current character)
+function irisMaterials() {
+  if (!state) return [];
+  return Object.values(state.base).concat(Object.values(state.equipped))
+    .flatMap((e) => e.meshes.flatMap((m) => [].concat(m.material))).filter((x) => x.userData.eye);
+}
+// game iris colour of the character (sRGB hex): the lighter iris pixels, leaving out the pupil,
+// the lines and the glints. Once per character, when the textures are in.
+function measureIrisBase() {
+  const folder = state?.char.folder;
+  if (!folder || irisStyle.measured === folder) return;
+  const m = irisMaterials()[0];
+  const it = m?.userData.irisTex;
+  const face = blink.frames && blink.frames.tex === (m?.userData.texName || '').toLowerCase() ? blink.frames.base : m?.map?.image;
+  const mask = it?.userData.blinkOrig || it?.image;
+  if (!face?.width || !mask?.width) return;
+  const S = 192, read = (img) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(img, 0, 0, S, S);
+    return g.getImageData(0, 0, S, S).data;
+  };
+  const f = read(face), k = read(mask);
+  // skin caught by the mask edge stays out (skinTone.ref: the character's skin, measured), unless
+  // that leaves too little (tiny eyes)
+  const sk = skinTone.ref.value, near = (i) => Math.hypot(f[i * 4] - sk.x * 255, f[i * 4 + 1] - sk.y * 255, f[i * 4 + 2] - sk.z * 255) < 70;
+  const pixel = (i) => [f[i * 4], f[i * 4 + 1], f[i * 4 + 2], 0.299 * f[i * 4] + 0.587 * f[i * 4 + 1] + 0.114 * f[i * 4 + 2]];
+  const inMask = [];
+  for (let i = 0; i < S * S; i++) if (k[i * 4] > 140) inMask.push(i);
+  const notSkin = inMask.filter((i) => !near(i));
+  const px = (notSkin.length >= 8 ? notSkin : inMask).map(pixel);
+  if (px.length < 8) {
+    // nothing to measure: a plain blue rather than the previous character's colour
+    irisStyle.baseHex = '#58b4ff';
+    irisStyle.base.value.set(irisStyle.baseHex);
+    irisStyle.measured = folder;
+    return;
+  }
+  px.sort((a, b) => a[3] - b[3]);
+  // the light part of the iris (anime irises are dark at the top), then lifted to a mid tone:
+  // the style's ramp makes its own shadows
+  const sel = px.slice(Math.floor(px.length * 0.6), Math.ceil(px.length * 0.92));
+  let avg = [0, 1, 2].map((c) => sel.reduce((s, p) => s + p[c], 0) / sel.length);
+  const hi = Math.max(...avg, 1);
+  if (hi < 170) avg = avg.map((v) => v * 170 / hi);
+  avg = avg.map((v) => Math.min(255, v));
+  // a vivid mid tone: the iris styles are y2k, a two-colour iris averages to a dull one
+  const c = new THREE.Color().setRGB(avg[0] / 255, avg[1] / 255, avg[2] / 255, THREE.SRGBColorSpace), hsl = {};
+  c.getHSL(hsl, THREE.SRGBColorSpace);
+  c.setHSL(hsl.h, Math.max(hsl.s, 0.5), Math.min(Math.max(hsl.l, 0.4), 0.6), THREE.SRGBColorSpace);
+  irisStyle.baseHex = '#' + c.getHexString(THREE.SRGBColorSpace);
+  irisStyle.base.value.set(irisStyle.baseHex);
+  irisStyle.measured = folder;
+}
+// the iris ellipses fitted on the game's iris mask. Across, the measured ellipse (irises.js) is
+// kept: the mask often runs into the lash crease on the outer side, and an iris centred on it
+// turns the eyes outward. Up and down, the mask decides: the top of the iris is under the lid, so
+// the ellipse hangs from the bottom of the mask, and its shadow starts at the top of the mask.
+function fitIrises(shapes) {
+  const it = irisMaterials()[0]?.userData.irisTex;
+  const mask = it?.userData.blinkOrig || it?.image;
+  if (!mask?.width) return null;
+  const S = 256, c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(mask, 0, 0, S, S);
+  const d = g.getImageData(0, 0, S, S).data;
+  return shapes.map(([u, v, rx, ry]) => {
+    let y0 = 1, y1 = 0, n = 0;
+    // a column band around the iris centre: the crease on the side stays out
+    for (let y = Math.max(0, Math.floor((v - 2.2 * ry) * S)); y < Math.min(S, (v + 2.2 * ry) * S); y++) {
+      for (let x = Math.max(0, Math.floor((u - 0.6 * rx) * S)); x < Math.min(S, (u + 0.6 * rx) * S); x++) {
+        if (d[(y * S + x) * 4] < 110) continue;
+        const fy = (y + 0.5) / S;
+        y0 = Math.min(y0, fy); y1 = Math.max(y1, fy); n++;
+      }
+    }
+    if (n < 6) return [u, v, rx, ry];
+    const nry = Math.max(ry, (y1 - y0) / 2 + 0.5 / S);
+    const cv = y1 + 0.5 / S - nry;
+    // top of the visible iris, in the ellipse's units (the art is drawn 1.1 times larger)
+    return [u, cv, rx, nry, (y0 - 0.5 / S - cv) / (nry * 1.1)];
+  });
+}
+// (re)draws the iris art of the current character when the style or its settings change
+function updateIrisArt() {
+  const shapes = state && IRIS_SHAPES[state.char.folder];
+  const fit = irisStyle.style && shapes ? fitIrises(shapes) : null;
+  const key = irisStyle.style && shapes ? [state.char.folder, irisStyle.style, irisStyle.pupil, irisStyle.glints, !!fit].join('|') : '';
+  irisStyle.on.value = key ? 1 : 0;
+  irisStyle.accentAmt.value = irisStyle.accentHex ? 1 : 0;
+  if (irisStyle.accentHex) irisStyle.accent.value.set(irisStyle.accentHex);
+  measureIrisBase();
+  if (key && key !== irisStyle.key) {
+    irisStyle.key = key;
+    const S = ART_SIZE, data = drawIrisLayers(irisStyle.style, fit || shapes, S, { pupil: irisStyle.pupil, glints: irisStyle.glints });
+    // top row first, not flipped: the game textures and the masks are not either (loadTexture)
+    const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+    t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true;
+    t.anisotropy = 4;
+    t.needsUpdate = true;
+    irisStyle.art.value?.dispose();
+    irisStyle.art.value = t;
+  }
+  markDirty();
+}
+Object.assign(window.__viewer, { irisStyle, updateIrisArt: () => updateIrisArt() }); // console debugging
+
+// depth (view units) by which the skin patches of hair textures are pushed back behind the face
+const HAIR_SKIN_BACK = 0.03;
+// The forehead skin painted in a hair texture (the fringe's roots) is lit with the hair mesh's
+// normals, which face up more than the forehead under it: lighter than the face, it ended in a
+// straight line where the face starts (Cecilia R, worse with a skin tone). Those texels are lit
+// with the forehead's own normal instead: the mean normal of the face model's upper front, kept
+// in the head bone's frame and brought to view space every frame.
+const hairSkinN = { value: new THREE.Vector3(0, 0, 1) };
+const hairSkinK = { value: 0.5 }; // share of the forehead normal (half: the mean over the upper forehead overshoots)
+const foreheadN = new WeakMap(); // face geometry -> normal in the head bone's frame
+const _hn = new THREE.Vector3(), _hnm = new THREE.Matrix4();
+function foreheadNormal(m) {
+  if (foreheadN.has(m.geometry)) return foreheadN.get(m.geometry);
+  const sk = m.skeleton, hi = sk?.bones.findIndex((b) => b.name === 'Bip01_Head') ?? -1;
+  if (hi < 0) return null;
+  const toBone = sk.boneInverses[hi].clone().multiply(m.bindMatrix); // mesh -> head bone
+  // front and up of the head in mesh space (head bone: +Z = front, -X = up)
+  const fromBone = toBone.clone().invert();
+  const front = new THREE.Vector3(0, 0, 1).transformDirection(fromBone);
+  const up = new THREE.Vector3(-1, 0, 0).transformDirection(fromBone);
+  const pa = m.geometry.attributes.position, na = m.geometry.attributes.normal;
+  const p = new THREE.Vector3(), n = new THREE.Vector3();
+  let lo = Infinity, hiH = -Infinity;
+  for (let i = 0; i < pa.count; i++) { const h = p.fromBufferAttribute(pa, i).dot(up); lo = Math.min(lo, h); hiH = Math.max(hiH, h); }
+  const sum = new THREE.Vector3();
+  for (let i = 0; i < pa.count; i++) {
+    const h = (p.fromBufferAttribute(pa, i).dot(up) - lo) / (hiH - lo);
+    n.fromBufferAttribute(na, i);
+    if (h > 0.7 && n.dot(front) > 0.4) sum.add(n);
+  }
+  const out = sum.lengthSq() > 0 ? sum.normalize().transformDirection(toBone) : null;
+  foreheadN.set(m.geometry, out);
+  return out;
+}
+function updateHairSkinN() {
+  const head = state?.bones?.get('Bip01_Head');
+  const fc = state?.base?.fc?.meshes[0];
+  const nb = fc && head && foreheadNormal(fc);
+  if (!nb) return;
+  hairSkinN.value.copy(_hn.copy(nb).transformDirection(head.matrixWorld)).transformDirection(_hnm.copy(camera.matrixWorldInverse));
+}
 // Overlay blend of the texture luminance with the tint: keeps shading and texture detail.
 function addTint(material, key, iris, nail) {
   const t = tintFor(key);
   // textures that are mostly skin (body, hands, face): looser skin test
   const skinTex = key === 'skin' || /face|body|skin|_fc|_hn/i.test(material.userData.texName || '');
+  const faceTex = /face|_fc/i.test(material.userData.texName || ''); // the head (face model)
   material.userData.tintKey = key;
   material.userData.eye = !!iris;
   material.userData.irisTex = iris || null;
@@ -773,34 +1015,74 @@ function addTint(material, key, iris, nail) {
   // pieces of another character's hair (combos): recoloured to the wearer's own hair colour
   // (uMatch, alpha = on) unless the hair tint is set
   const match = key === 'hair' ? material.userData.match : null;
+  // hair of another character: its owner's skin (sRGB, w = on), for its hairline skin patches
+  const crossHair = key === 'hair' && !!material.userData.ownerSkin;
+  const oskin = crossHair ? material.userData.ownerSkin : null;
+  // tights (clothes_variants.py): the skin texture repainted on the legs, thread over skin at
+  // a known opacity. Skin textures may take the tights texture (applyTights), the tights item
+  // wears it from the start. See TIGHTS_ALPHA and the skin-tone block of the shader.
+  const tightsTex = skinTex || /^clo_tights_/i.test(material.userData.texName || '');
+  const tu = material.userData.tightsU = { on: { value: 0 }, a: { value: 0 }, skin: { value: null }, map: { value: null } };
   material.onBeforeCompile = (sh) => {
+    // a leg piece of a clothing item painted with its own texture (boots that bring their own
+    // whole leg): its bare-skin texels take the tights through the uvT attribute, the skin atlas
+    // UVs of the leg under it (tightsTransfer). Set by applyTights, which recompiles.
+    const xfer = !tightsTex && key !== 'hair' && !!material.userData.tightsXfer;
+    if (xfer) {
+      Object.assign(sh.uniforms, { uTightsOn: tu.on, uTightsA: tu.a, uTightsSkin: tu.skin, uTightsMap: tu.map });
+      sh.vertexShader = 'attribute vec2 uvT;\nvarying vec2 vUvT;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvUvT = uvT;');
+    }
     if (match) sh.uniforms.uMatch = match;
+    if (oskin) sh.uniforms.uOwnerSkin = oskin;
+    if (key === 'hair') Object.assign(sh.uniforms, { uHairSkinN: hairSkinN, uHairSkinK: hairSkinK, uFaceRef: skinTone.faceRef });
     sh.uniforms.uTint = t.color;
     sh.uniforms.uTintAmt = t.amount;
     sh.uniforms.uTintBase = t.base;
     sh.uniforms.uSkinRef = skinTone.ref;
     sh.uniforms.uSkinTarget = skinTone.target;
     sh.uniforms.uSkinAmt = skinTone.amount;
+    if (tightsTex) Object.assign(sh.uniforms, { uTightsOn: tu.on, uTightsA: tu.a, uTightsSkin: tu.skin });
     if (nail) Object.assign(sh.uniforms, { uNail: { value: nail }, uPolish: polish.color, uPolishAmt: polish.amount });
     // skin marks and stickers (marks.js), projected in bind-pose space
     Object.assign(sh.uniforms, decalUniforms);
+    if (faceTex) Object.assign(sh.uniforms, scalpUniforms);
     const ht = tintFor('hair');
     sh.uniforms.uBrowHair = ht.color; // eyebrows take the hair tint
     sh.uniforms.uBrowAmt = ht.amount;
     sh.vertexShader = decalVertex(sh.vertexShader);
+    // hair: view-space position, to push the texture's skin patches back in depth
+    if (key === 'hair') sh.vertexShader = 'varying vec3 vHairView;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvHairView = mvPosition.xyz;');
     let eyeCode = '';
     if (iris) {
       const [a, b] = eyeTint.sides;
-      Object.assign(sh.uniforms, { uIris: { value: iris }, uEyeA: a.color, uEyeAAmt: a.amount, uEyeB: b.color, uEyeBAmt: b.amount });
+      Object.assign(sh.uniforms, { uIris: { value: iris }, uEyeA: a.color, uEyeAAmt: a.amount, uEyeB: b.color, uEyeBAmt: b.amount,
+        uIrisArt: irisStyle.art, uIrisOn: irisStyle.on, uIrisBase: irisStyle.base, uIrisAccent: irisStyle.accent, uIrisAccentAmt: irisStyle.accentAmt });
       sh.vertexShader = 'varying float vSideX;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSideX = position.x;');
       eyeCode = `
       #ifdef USE_MAP
       {
-        vec2 irisTex = texture2D(uIris, vMapUv).rg;
+        vec3 irisTex = texture2D(uIris, vMapUv).rgb;
         float im = irisTex.r;
         bool sa = vSideX > 0.0;
-        vec3 ec = sa ? uEyeA : uEyeB;
-        float ea = (sa ? uEyeAAmt : uEyeBAmt) * im;
+        float amt = sa ? uEyeAAmt : uEyeBAmt;
+        // with an iris style, the game iris left around the drawn one (soft mask edge) takes the
+        // style's base colour, so no ring of the original colour shows at the corners
+        vec3 ec = mix(uIrisBase, sa ? uEyeA : uEyeB, amt);
+        // full recolour from a third of the mask up: a linear ramp left a ring of the original
+        // colour (green on Hana) along the iris edge
+        float ea = max(amt, uIrisOn) * smoothstep(0.02, 0.35, im);
+        // the game iris' coloured rim runs a texel or two past the mask (Hana's green ring under
+        // the iris): just outside it, saturated texels that are not skin-coloured are iris too
+        {
+          vec2 ip = 1.5 / vec2(textureSize(uIris, 0));
+          float imD = max(max(texture2D(uIris, vMapUv + vec2(ip.x, 0.0)).r, texture2D(uIris, vMapUv - vec2(ip.x, 0.0)).r),
+                          max(texture2D(uIris, vMapUv + vec2(0.0, ip.y)).r, texture2D(uIris, vMapUv - vec2(0.0, ip.y)).r));
+          vec3 sc = pow(max(diffuseColor.rgb, 0.0), vec3(1.0 / 2.2));
+          float mxc = max(sc.r, max(sc.g, sc.b));
+          float sat = (mxc - min(sc.r, min(sc.g, sc.b))) / max(mxc, 1e-4);
+          float dh = abs(mod(hueOf(sc) - hueOf(uSkinRef) + 180.0, 360.0) - 180.0);
+          ea = max(ea, max(amt, uIrisOn) * smoothstep(0.05, 0.3, imD) * smoothstep(0.15, 0.35, sat) * smoothstep(35.0, 55.0, dh));
+        }
         // Replace the iris colour: each pixel keeps its brightness relative to the iris mean
         // (green channel of the mask), so a dark brown iris takes a pale blue as well as a black one.
         // Pupils and lines stay dark, highlights stay white.
@@ -813,6 +1095,21 @@ function addTint(material, key, iris, nail) {
         if (hx > 1.0) h = hl + (h - hl) * (1.0 - min(hl, 1.0)) / max(hx - hl, 1e-4);
         vec3 o = pow(clamp(h, 0.0, 1.0), vec3(2.2));
         diffuseColor.rgb = mix(diffuseColor.rgb, o, ea);
+        // iris style (irises.js): drawn over the game iris, inside the iris mask (so under the lids)
+        if (uIrisOn > 0.0) {
+          vec4 art = texture2D(uIrisArt, vMapUv);
+          vec3 base = tg;
+          vec3 ic = irisColor(art, base, pow(uIrisAccent, vec3(1.0 / 2.2)), uIrisAccentAmt);
+          // cut by the eye opening (blue channel of the mask: iris + white of the eye, which the
+          // blink's lids blank too), not by the ragged game iris: a clean iris outline
+          float open = smoothstep(0.25, 0.6, irisTex.b);
+          // what the drawn iris leaves of the game iris around it becomes white of the eye
+          float rest = (1.0 - art.a) * max(smoothstep(0.05, 0.4, im), ea);
+          vec3 sc0 = pow(max(diffuseColor.rgb, 0.0), vec3(1.0 / 2.2));
+          vec3 white = vec3(0.93, 0.93, 0.96) * clamp(0.75 + 0.5 * dot(sc0, vec3(0.299, 0.587, 0.114)), 0.8, 1.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, pow(white, vec3(2.2)), uIrisOn * rest);
+          diffuseColor.rgb = mix(diffuseColor.rgb, pow(clamp(ic, 0.0, 1.0), vec3(2.2)), uIrisOn * art.a * open);
+        }
       }
       #endif`;
     }
@@ -822,7 +1119,7 @@ uniform vec3 uTintBase;
 uniform vec3 uSkinRef;
 uniform vec3 uSkinTarget;
 uniform float uSkinAmt;
-// 0..1: how much a texel (sRGB) looks like the character's skin. Chromaticity must be close;
+${faceTex ? 'uniform vec4 uScalp;\nuniform vec4 uScalpB;\nuniform vec4 uScalpCol;\nuniform vec3 uScalpF;\nuniform vec3 uScalpTint;\nuniform float uScalpTintAmt;\n' : ''}${tightsTex || xfer ? 'uniform float uTightsOn;\nuniform float uTightsA;\nuniform sampler2D uTightsSkin;\n' : ''}${xfer ? 'uniform sampler2D uTightsMap;\nvarying vec2 vUvT;\n' : ''}// 0..1: how much a texel (sRGB) looks like the character's skin. Chromaticity must be close;
 // brightness may drop to shadowed skin but not to dark hair. loose = skin textures (shaded, blush).
 vec3 rgb2hsv(vec3 c) {
   vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
@@ -841,43 +1138,95 @@ float hueOf(vec3 c) {
   float h = mx == c.r ? mod((c.g - c.b) / d, 6.0) : mx == c.g ? (c.b - c.r) / d + 2.0 : (c.r - c.g) / d + 4.0;
   return h * 60.0;
 }
-float skinWeight(vec3 s, bool loose) {
+float skinWeightR(vec3 s, bool loose, vec3 ref) {
   if (loose) {
     // skin textures: everything with a skin-like hue (pale highlights, blush, shadows),
     // except the near-white sclera / highlights and the dark lines
     float mx = max(s.r, max(s.g, s.b));
     float sat = (mx - min(s.r, min(s.g, s.b))) / max(mx, 1e-4);
-    float dh = abs(mod(hueOf(s) - hueOf(uSkinRef) + 180.0, 360.0) - 180.0);
-    float lr = (s.r + s.g + s.b) / (uSkinRef.r + uSkinRef.g + uSkinRef.b);
+    float dh = abs(mod(hueOf(s) - hueOf(ref) + 180.0, 360.0) - 180.0);
+    float lr = (s.r + s.g + s.b) / (ref.r + ref.g + ref.b);
     return (1.0 - smoothstep(22.0, 38.0, dh)) * smoothstep(0.05, 0.1, sat) * smoothstep(0.12, 0.3, lr);
   }
   float sum = s.r + s.g + s.b;
   vec3 n = s / max(sum, 1e-4);
-  vec3 nr = uSkinRef / (uSkinRef.r + uSkinRef.g + uSkinRef.b);
+  vec3 nr = ref / (ref.r + ref.g + ref.b);
   float dc = length(n - nr);
-  float lr = sum / (uSkinRef.r + uSkinRef.g + uSkinRef.b);
+  float lr = sum / (ref.r + ref.g + ref.b);
   float a = loose ? 0.06 : 0.03;
   // saturation relative to the skin: keeps off-white fabric (cream shadows of a white shirt)
   // out when the skin itself is pale
   float sat = (max(s.r, max(s.g, s.b)) - min(s.r, min(s.g, s.b))) / max(max(s.r, max(s.g, s.b)), 1e-4);
-  float rsat = (max(uSkinRef.r, max(uSkinRef.g, uSkinRef.b)) - min(uSkinRef.r, min(uSkinRef.g, uSkinRef.b))) / max(uSkinRef.r, max(uSkinRef.g, uSkinRef.b));
+  float rsat = (max(ref.r, max(ref.g, ref.b)) - min(ref.r, min(ref.g, ref.b))) / max(ref.r, max(ref.g, ref.b));
   float sr = sat / max(rsat, 1e-3);
   return (1.0 - smoothstep(a, a + 0.035, dc)) * smoothstep(loose ? 0.25 : 0.62, loose ? 0.45 : 0.75, lr) * (1.0 - smoothstep(1.25, 1.45, lr))
     * smoothstep(0.5, 0.7, sr) * (1.0 - smoothstep(loose ? 2.2 : 1.7, loose ? 2.8 : 2.1, sr))
     // same hue as the skin (blond hair is close in chromaticity but more yellow)
-    * (1.0 - smoothstep(9.0, 16.0, abs(mod(hueOf(s) - hueOf(uSkinRef) + 180.0, 360.0) - 180.0)));
+    * (1.0 - smoothstep(9.0, 16.0, abs(mod(hueOf(s) - hueOf(ref) + 180.0, 360.0) - 180.0)));
+}
+float skinWeight(vec3 s, bool loose) { return skinWeightR(s, loose, uSkinRef); }
+// skin change (sRGB, additive) of one texel of a garment at the edge of a skin patch: plain skin
+// takes the whole change; a texel blending skin into the fabric (on the chromaticity line
+// fabric average -> skin) its share of it; the deeper orange outline painted along the patch is
+// skin by its hue. Painted light rims stay at the skin's own brightness.
+vec3 skinEdgeDelta(vec3 c, vec3 avgF) {
+  vec3 lw = vec3(0.299, 0.587, 0.114);
+  vec3 rT = uSkinTarget / max(uSkinRef, vec3(1e-3));
+  float ws = skinWeight(c, false);
+  vec3 cn = c / max(c.r + c.g + c.b, 1e-4);
+  vec3 cs = uSkinRef / (uSkinRef.r + uSkinRef.g + uSkinRef.b);
+  vec3 cf = avgF / max(avgF.r + avgF.g + avgF.b, 1e-4);
+  vec3 hs = cs - cf;
+  float t = clamp(dot(cn - cf, hs) / max(dot(hs, hs), 1e-5), 0.0, 1.0);
+  float off = length(cn - (cf + hs * t));
+  float wl = smoothstep(0.06, 0.09, length(hs)) * (1.0 - smoothstep(0.03, 0.06, off));
+  vec3 dLine = t * uSkinRef * clamp(dot(c, lw) / max(dot(mix(avgF, uSkinRef, t), lw), 0.05), 0.4, 1.05) * (rT - 1.0);
+  vec3 dRim = uSkinTarget * clamp(dot(c, lw) / max(dot(uSkinRef, lw), 0.05), 0.4, 1.05) - c;
+  float wr = skinWeight(c, true) * (1.0 - wl);
+  return mix(dLine * wl + dRim * wr, c * (rT - 1.0), ws);
 }
 `
       + (match ? 'uniform vec4 uMatch;\n' : '')
+      + (oskin ? 'uniform vec4 uOwnerSkin;\n' : '')
+      + (key === 'hair' ? 'uniform mat4 projectionMatrix;\nvarying vec3 vHairView;\nuniform vec3 uHairSkinN;\nuniform float uHairSkinK;\nuniform vec3 uFaceRef;\nfloat gSkinN = 0.0;\n' : '')
       + (nail ? 'uniform sampler2D uNail;\nuniform vec3 uPolish;\nuniform float uPolishAmt;\n' : '')
-      + (iris ? 'uniform sampler2D uIris;\nuniform vec3 uEyeA;\nuniform float uEyeAAmt;\nuniform vec3 uEyeB;\nuniform float uEyeBAmt;\nvarying float vSideX;\n' : '')
+      + (iris ? 'uniform sampler2D uIris;\nuniform vec3 uEyeA;\nuniform float uEyeAAmt;\nuniform vec3 uEyeB;\nuniform float uEyeBAmt;\nvarying float vSideX;\n'
+        + 'uniform sampler2D uIrisArt;\nuniform float uIrisOn;\nuniform vec3 uIrisBase;\nuniform vec3 uIrisAccent;\nuniform float uIrisAccentAmt;\n' + IRIS_GLSL : '')
       + decalFragHead
       + sh.fragmentShader.replace(
         '#include <map_fragment>',
         `#include <map_fragment>
       {
         vec3 srgb = pow(max(diffuseColor.rgb, 0.0), vec3(1.0 / 2.2));
-        float sw = skinWeight(srgb, ${skinTex ? 'true' : 'false'});
+        // skin the texture was painted with: the owner's for another character's hair
+        // (hair: the face's skin, which the hairline was painted to match)
+        vec3 refT = ${oskin ? 'uOwnerSkin.rgb' : key === 'hair' ? 'uFaceRef' : 'uSkinRef'};
+        float sw = skinWeightR(srgb, ${skinTex ? 'true' : 'false'}, refT);
+        ${key !== 'hair' && !skinTex ? `
+        #ifdef USE_MAP
+        // clothing: a skin patch of the texture (neckline, bare midriff) is a wide area. Warm grey
+        // fold shading on white or cream fabric passes the colour test in small spots, which took
+        // the skin tone (dark smudges on a white T-shirt with a dark skin). The texel must also
+        // look like skin on the blurred texture (mip level ~1/32 of its width), where a small
+        // spot melts into the fabric around it; a patch edge, half skin, still passes.
+        {
+          float lodB = max(log2(float(textureSize(map, 0).x)) - 5.0, 0.0);
+          vec3 sb = pow(max(textureLod(map, vMapUv, lodB).rgb, 0.0), vec3(1.0 / 2.2));
+          vec3 nb = sb / max(sb.r + sb.g + sb.b, 1e-4);
+          vec3 nr0 = uSkinRef / (uSkinRef.r + uSkinRef.g + uSkinRef.b);
+          float satB = (max(sb.r, max(sb.g, sb.b)) - min(sb.r, min(sb.g, sb.b))) / max(max(sb.r, max(sb.g, sb.b)), 1e-4);
+          float satR = (max(uSkinRef.r, max(uSkinRef.g, uSkinRef.b)) - min(uSkinRef.r, min(uSkinRef.g, uSkinRef.b))) / max(uSkinRef.r, max(uSkinRef.g, uSkinRef.b));
+          float dhB = abs(mod(hueOf(sb) - hueOf(uSkinRef) + 180.0, 360.0) - 180.0);
+          float isPatch = (1.0 - smoothstep(0.07, 0.11, length(nb - nr0))) * smoothstep(0.25, 0.4, satB / max(satR, 1e-3))
+            * (1.0 - smoothstep(20.0, 30.0, dhB));
+          // well inside a skin patch (the blurred texture is plainly skin), the painted shading
+          // and highlights of the patch (neckline gradients) count as skin with the loose test:
+          // with the strict one they kept the pale original tone, a light band under the neck
+          float inner = (1.0 - smoothstep(0.03, 0.06, length(nb - nr0))) * smoothstep(0.5, 0.7, satB / max(satR, 1e-3))
+            * (1.0 - smoothstep(9.0, 16.0, dhB));
+          sw = max(sw * isPatch, skinWeight(srgb, true) * inner);
+        }
+        #endif` : ''}
         float hairSkin = 0.0;
         float swBase = sw; // skin test alone, before the hair texture's skin patches
         ${key === 'hair' ? `
@@ -890,14 +1239,14 @@ float skinWeight(vec3 s, bool loose) {
         {
           vec3 hav = pow(max(textureLod(map, vec2(0.5), 12.0).rgb, 0.0), vec3(1.0 / 2.2));
           vec3 cn = srgb / max(srgb.r + srgb.g + srgb.b, 1e-4);
-          vec3 cs = uSkinRef / (uSkinRef.r + uSkinRef.g + uSkinRef.b);
+          vec3 cs = refT / (refT.r + refT.g + refT.b);
           vec3 ch = hav / max(hav.r + hav.g + hav.b, 1e-4);
           // share of skin in the texel: its chromaticity projected on the hair -> skin line
           // (transition texels between the hair and a skin patch are a mix of both)
           vec3 hs = cs - ch;
           float t = clamp(dot(cn - ch, hs) / max(dot(hs, hs), 1e-5), 0.0, 1.0);
           float off = length(cn - (ch + hs * t));
-          float lr = (srgb.r + srgb.g + srgb.b) / (uSkinRef.r + uSkinRef.g + uSkinRef.b);
+          float lr = (srgb.r + srgb.g + srgb.b) / (refT.r + refT.g + refT.b);
           // only when the hair is clearly not skin-coloured (brown hair sits close to skin:
           // its strands and bands were taken for skin)
           hairSkin = t * smoothstep(0.06, 0.09, length(hs)) * (1.0 - smoothstep(0.025, 0.045, off))
@@ -936,7 +1285,7 @@ float skinWeight(vec3 s, bool loose) {
           // brightness relative to what the texel is made of: hair average, or skin for the
           // part of it that is a skin patch
           float rel = dot(srgb, vec3(0.299, 0.587, 0.114))
-            / max(mix(dot(avg, vec3(0.299, 0.587, 0.114)), dot(uSkinRef, vec3(0.299, 0.587, 0.114)), hairSkin), 0.05);
+            / max(mix(dot(avg, vec3(0.299, 0.587, 0.114)), dot(refT, vec3(0.299, 0.587, 0.114)), hairSkin), 0.05);
           // the texture is white (or grey) outside the strands, behind the alpha mask: at the
           // cut-out edge those texels leak in and turned into a white rim (Kaz's nape and
           // sideburns). Near the edge of the mask the strand keeps the average brightness, and
@@ -956,17 +1305,126 @@ float skinWeight(vec3 s, bool loose) {
           o = pow(clamp(h, 0.0, 1.0), vec3(2.2));
           // the skin share of a transition texel is rebuilt as skin at the texel's brightness
           // (chosen skin tone if any), the rest as recoloured hair
-          vec3 skc = mix(uSkinRef, uSkinTarget, uSkinAmt);
-          float shade = dot(srgb, vec3(0.299, 0.587, 0.114)) / max(dot(uSkinRef, vec3(0.299, 0.587, 0.114)), 0.05);
+          // this face's skin as shown (chosen tone applied the way the face takes it)
+          vec3 skc = uFaceRef * mix(vec3(1.0), uSkinTarget / max(uSkinRef, vec3(1e-3)), uSkinAmt);
+          float shade = dot(srgb, vec3(0.299, 0.587, 0.114)) / max(dot(refT, vec3(0.299, 0.587, 0.114)), 0.05);
           o = mix(o, pow(clamp(skc * clamp(shade, 0.5, 1.2), 0.0, 1.0), vec3(2.2)), hairSkin);
         }
-        #endif` : ''}
+        #endif
+        // skin patches of the hair texture (the scalp under Rin's parting, Kooh) sit a few
+        // millimetres in front of the face. The skin reference is measured on the hand texture
+        // and their colour may not pass the skin test in full: a share of the hair tint and less
+        // of the skin tone, a pink cap over the forehead with a hard lower edge. They are pushed
+        // back in depth: the face wins wherever it lies right behind them, elsewhere they show.
+        {
+          // another character's hair sits further from this face (refitted): pushed back further
+          float back = ${(HAIR_SKIN_BACK * (oskin ? 4 : 1)).toFixed(3)} * smoothstep(0.3, 0.6, max(swBase, hairSkin));
+          vec4 cb = projectionMatrix * vec4(vHairView.xy, vHairView.z - back, 1.0);
+          gl_FragDepth = back > 0.0 ? clamp(cb.z / cb.w * 0.5 + 0.5, 0.0, 1.0) : gl_FragCoord.z;
+          gSkinN = smoothstep(0.3, 0.7, max(swBase, hairSkin));
+        }` : ''}
         // hair / clothing tints leave the skin patches of their texture alone
         diffuseColor.rgb = mix(diffuseColor.rgb, o, ${match ? 'max(uTintAmt, uMatch.a)' : 'uTintAmt'} * ${skinTex ? '1.0' : key === 'hair' ? '(1.0 - swBase)' : '(1.0 - sw)'});
+        ${tightsTex ? `
+        #ifdef USE_MAP
+        // tights texel T = skin S * (1 - a) + thread * a. The original skin S (same UV, the skin
+        // texture) is known: only the skin share changes tone, T' = T + (S' - S) * (1 - a), so a
+        // sheer black voile or the holes of a fishnet show the chosen skin, not the pale original.
+        // Texels equal to S (off the legs, fishnet holes) are bare skin: a = 0.
+        if (uTightsOn > 0.5 && uSkinAmt > 0.0) {
+          vec3 S = pow(max(texture2D(uTightsSkin, vMapUv).rgb, 0.0), vec3(1.0 / 2.2));
+          vec3 dT = abs(srgb - S);
+          float aE = uTightsA * smoothstep(0.015, 0.05, max(dT.r, max(dT.g, dT.b)));
+          // black thread (uTightsA < 0): the skin share is the texel's brightness over the skin's.
+          // Exact for a fishnet also far away, where the mip levels mix holes and lines.
+          vec3 lwT = vec3(0.299, 0.587, 0.114);
+          if (uTightsA < 0.0) aE = 1.0 - clamp(dot(srgb, lwT) / max(dot(S, lwT), 0.02), 0.0, 1.0);
+          vec3 rT = uSkinTarget / max(uSkinRef, vec3(1e-3));
+          vec3 Tn = clamp(srgb + skinWeight(S, true) * S * (rT - 1.0) * (1.0 - aE), 0.0, 1.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, pow(Tn, vec3(2.2)), uSkinAmt);
+        } else
+        #endif` : ''}
         if (uSkinAmt > 0.0) {
+          vec3 preSkin = pow(max(diffuseColor.rgb, 0.0), vec3(1.0 / 2.2));
           vec3 st = clamp(srgb * uSkinTarget / max(uSkinRef, vec3(1e-3)), 0.0, 1.0);
           diffuseColor.rgb = mix(diffuseColor.rgb, pow(st, vec3(2.2)), ${key === 'hair' ? 'mix(sw, swBase, uTintAmt)' : 'sw'} * uSkinAmt);
-        }${decalFrag(skinTex, skinTex, !!iris)}
+          ${key !== 'hair' && !skinTex ? `
+          #ifdef USE_MAP
+          // edge of a skin patch (neckline): the texture fades the skin into the fabric over a few
+          // texels and paints an outline; those texels fail the skin test and kept the pale
+          // original skin, a light jagged line around the neck of a dark skin. Near plain skin the
+          // change is worked out per texel (skinEdgeDelta) and filtered like the texture: done on
+          // the filtered colour, the blends of skin, outline and fabric fit no test.
+          {
+            vec2 tsz = vec2(textureSize(map, 0));
+            vec2 px = 3.0 / tsz;
+            float bs = 0.0;
+            for (int k = 0; k < 8; k++) {
+              float an = float(k) * 0.7853982;
+              bs = max(bs, skinWeight(pow(max(texture2D(map, vMapUv + vec2(cos(an), sin(an)) * px).rgb, 0.0), vec3(1.0 / 2.2)), false));
+            }
+            float gate = smoothstep(0.3, 0.6, max(bs, sw));
+            if (gate > 0.0) {
+              vec3 avgF = uTintBase.x >= 0.0 ? uTintBase : pow(max(textureLod(map, vec2(0.5), 12.0).rgb, 0.0), vec3(1.0 / 2.2));
+              vec2 q = fract(vMapUv) * tsz - 0.5;
+              ivec2 i0 = ivec2(floor(q));
+              vec2 f = q - floor(q);
+              ivec2 isz = ivec2(tsz);
+              #define SKT(o) skinEdgeDelta(pow(max(texelFetch(map, (i0 + o + isz) % isz, 0).rgb, 0.0), vec3(1.0 / 2.2)), avgF)
+              vec3 dl = mix(mix(SKT(ivec2(0, 0)), SKT(ivec2(1, 0)), f.x), mix(SKT(ivec2(0, 1)), SKT(ivec2(1, 1)), f.x), f.y);
+              #undef SKT
+              vec3 fix = clamp(preSkin + dl, 0.0, 1.0);
+              diffuseColor.rgb = mix(diffuseColor.rgb, pow(fix, vec3(2.2)), gate * uSkinAmt);
+            }
+          }
+          #endif` : ''}
+        }${xfer ? `
+        #ifdef USE_MAP
+        // bare leg painted in the item's own texture, tights worn: tights texel T and skin S of
+        // the skin atlas at the leg's UVs (uvT, -1 off the leg). T = S (1 - a) + thread * a (see
+        // the tights block of skin textures); the skin share is the item's own skin, already in
+        // the chosen tone with its painted shading.
+        if (uTightsOn > 0.5 && vUvT.x > -0.5 && sw > 0.0) {
+          vec3 S = pow(max(texture2D(uTightsSkin, vUvT).rgb, 0.0), vec3(1.0 / 2.2));
+          vec3 T = pow(max(texture2D(uTightsMap, vUvT).rgb, 0.0), vec3(1.0 / 2.2));
+          vec3 dT = abs(T - S);
+          float aE = uTightsA * smoothstep(0.015, 0.05, max(dT.r, max(dT.g, dT.b)));
+          vec3 lwT = vec3(0.299, 0.587, 0.114);
+          if (uTightsA < 0.0) aE = 1.0 - clamp(dot(T, lwT) / max(dot(S, lwT), 0.02), 0.0, 1.0);
+          vec3 cur = pow(max(diffuseColor.rgb, 0.0), vec3(1.0 / 2.2));
+          vec3 Tn = clamp(T - S * (1.0 - aE) + cur * (1.0 - aE), 0.0, 1.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, pow(Tn, vec3(2.2)), sw);
+        }
+        #endif` : ''}${oskin ? `
+        // another character's hair: its hairline skin (painted for its owner's face) takes this
+        // face's skin, at the texel's brightness relative to the owner's skin. Kept as it was,
+        // its tone ended in a visible line on the forehead.
+        {
+          float swO = max(swBase, hairSkin);
+          if (swO > 0.0) {
+            vec3 skw = uFaceRef * mix(vec3(1.0), uSkinTarget / max(uSkinRef, vec3(1e-3)), uSkinAmt);
+            float shO = dot(srgb, vec3(0.299, 0.587, 0.114)) / max(dot(refT, vec3(0.299, 0.587, 0.114)), 0.05);
+            diffuseColor.rgb = mix(diffuseColor.rgb, pow(clamp(skw * clamp(shO, 0.5, 1.15), 0.0, 1.0), vec3(2.2)), swO * uOwnerSkin.w);
+          }
+        }` : ''}${faceTex ? `
+        // back of the skull (face model, behind the ears): painted in the hair colour under a
+        // hairstyle that does not reach down to the nape (cut ponytails, other characters' hair)
+        if (uScalpCol.w > 0.0) {
+          float dz = (uScalp.x - dot(vBindPos, uScalpF)) / max(uScalp.x - uScalp.y, 1e-3); // 0 front .. 1 back
+          // surfaces turned to the back (head frame), past the front of the ears
+          float back = -dot(normalize(vBindNrm), uScalpF);
+          float ws = smoothstep(-0.25, 0.05, back) * smoothstep(uScalpB.x, uScalpB.y, dz)
+            * (1.0 - smoothstep(uScalpB.z * 0.9, uScalpB.z * 1.05, abs(vBindPos.x)));
+          // the inside of the face mask, seen through the open back of the skull (Kooh): the
+          // face's own front would show from behind, eyes and all
+          if (!gl_FrontFacing) ws = 1.0;
+          if (ws > 0.0) {
+            // the texture's own shading, lightly
+            float shadeS = clamp(dot(srgb, vec3(0.299, 0.587, 0.114)) / max(dot(uSkinRef, vec3(0.299, 0.587, 0.114)), 0.05), 0.6, 1.1);
+            vec3 hcS = pow(mix(uScalpCol.rgb, uScalpTint, uScalpTintAmt), vec3(1.0 / 2.2)); // hair colour as seen (sRGB)
+            diffuseColor.rgb = mix(diffuseColor.rgb, pow(clamp(hcS * 0.78 * shadeS, 0.0, 1.0), vec3(2.2)), ws * uScalpCol.w);
+          }
+        }` : ''}${decalFrag(skinTex, skinTex, !!iris)}
       }` + eyeCode + (nail ? `
       #ifdef USE_MAP
       {
@@ -984,12 +1442,14 @@ float skinWeight(vec3 s, bool loose) {
         }
       }
       #endif` : ''));
+    if (key === 'hair') sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>',
+      '#include <normal_fragment_maps>\n  normal = normalize(mix(normal, uHairSkinN, gSkinN * uHairSkinK));');
   };
-  material.customProgramCacheKey = () => (iris ? 'tint-eye' : 'tint') + (skinTex ? '-skin' : '') + (nail ? '-nail' : '') + (key === 'hair' ? '-hair' : !skinTex ? '-cloth' : '') + (match ? '-match' : '');
+  material.customProgramCacheKey = () => (iris ? 'tint-eye' : 'tint') + (skinTex ? '-skin' : '') + (nail ? '-nail' : '') + (key === 'hair' ? '-hair' : !skinTex ? '-cloth' : '') + (match ? '-match' : '') + (tightsTex ? '-tights' : '') + (!tightsTex && key !== 'hair' && material.userData.tightsXfer ? '-xfer' : '') + (faceTex ? '-face' : '') + (oskin ? '-oskin' : '');
 }
 
 // match: { value: Vector4 } for the pieces of another hairstyle (combos), see addTint
-function makeMaterial(texName, folder, match = null) {
+function makeMaterial(texName, folder, match = null, oskin = null) {
   const found = findTexture(texName, folder);
   const params = { side: THREE.DoubleSide };
   if (found) {
@@ -1011,6 +1471,7 @@ function makeMaterial(texName, folder, match = null) {
   // a skin patch of the piece stays skin
   if (match && tintKey(texName) === 'skin') match = null;
   if (match) m.userData.match = match;
+  if (oskin) m.userData.ownerSkin = oskin;
   addTint(m, match ? 'hair' : tintKey(texName), irisMask(texName, folder), nailMask(texName, folder));
   return m;
 }
@@ -1136,6 +1597,7 @@ function updateMarks(tries = 0) {
   const land = eyes ? faceLandmarks(eyes) : null;
   // no iris mask (realistic eyes): the eye line read on the face texture
   if (land?.eyesUp != null) eyes = { ...eyes, up: land.eyesUp };
+  updateMarks.land = { eyes, land }; // console debugging
   placeMarks({ face, body, eyes, bone, land });
   // eyebrows: band above the irises; their original colour = the hair's
   if (eyes) {
@@ -1148,12 +1610,20 @@ function updateMarks(tries = 0) {
   } else decalUniforms.uBrow.value.w = 0;
   markDirty();
 }
+// the piece that carries the face texture: an item of the face slot only when it replaces the
+// face (!FC: elf ears, earphones...). Glasses, masks or cheek stickers of that slot are drawn
+// over the character's own face: read on them, the eyes and the mouth landed on the nose.
+function faceEntry() {
+  const own = state.base.fc, item = state.equipped.face;
+  if (item && (!own || !own.meshes.some((m) => m.visible))) return item;
+  return own || item;
+}
 // Makeup landmarks in bind space, read on the face texture (like piercingSpots): the top of the
 // irises, and the mouth (the band of dark or red texels with the most of them, in the middle of the
 // face under the eyes) with its half width. Cached per face texture set.
 const landCache = new Map();
 function faceLandmarks(eyes) {
-  const e = state.equipped.face || state.base.fc;
+  const e = faceEntry();
   const key = (e?.meshes || []).map((m) => [].concat(m.material).map((x) => x.map?.uuid || '').join(',')).join('|') + '|' + eyes.side.toFixed(4);
   if (landCache.has(key)) return landCache.get(key);
   const tx = faceTexels(true);
@@ -1198,9 +1668,15 @@ function faceLandmarks(eyes) {
   const irisTop = ir.length > 20 ? quantile(ir, 0.95) : eyesUp != null ? eyesUp + 0.12 * s : null;
   const area = tx.filter((t) => !t.iris && Math.abs(t.side) < 1.2 * s && t.up < eyes.up - 0.5 * s && t.up > eyes.up - 3.2 * s);
   const skinL = quantile(area.map((t) => t.l), 0.6);
-  // the mouth: on the front of the face (the underside of the chin is left out), the row of texels
-  // darker than the rows just above and below it; scored by contrast and by width (a mouth is
-  // wider than the nose's dots)
+  const out = { irisTop, mouth: mouthBand(tx, eyes, cut, skinL), eyesUp };
+  landCache.set(key, out);
+  return out;
+}
+// the mouth: on the front of the face (the underside of the chin is left out), the row of texels
+// darker than the rows just above and below it; scored by contrast and by width (a mouth is
+// wider than the nose's dots). tx, eyes in one frame (faceTexels); s = eyes.side is the unit.
+function mouthBand(tx, eyes, cut, skinL) {
+  const s = eyes.side;
   let mouth = null;
   {
     const F = tx.filter((t) => !t.iris && t.front > cut && t.up < eyes.up - 0.6 * s && t.up > eyes.up - 2.8 * s && Math.abs(t.side) < 0.9 * s);
@@ -1224,13 +1700,11 @@ function faceLandmarks(eyes) {
     }
     if (best) mouth = { up: best.up, half: Math.min(Math.max(best.half, 0.18 * s), 0.6 * s) };
   }
-  const out = { irisTop, mouth, eyesUp };
-  landCache.set(key, out);
-  return out;
+  return mouth;
 }
 // bind = true: in the bind-pose space of the model instead (side = |X|, up = Y, front = -Z), for marks.js
 function eyeCenter(bind = false) {
-  const e = state.equipped.face || state.base.fc;
+  const e = faceEntry();
   const head = state.bones.get('Bip01_Head');
   if (!e || !head) return null;
   state.root.updateMatrixWorld(true);
@@ -1283,7 +1757,7 @@ function eyeCenter(bind = false) {
 // [{ up, side (signed), front, l (brightness 0-255), iris }] (128 x 128 samples of the texture)
 // bind = true: in the bind-pose space (up = Y, side = X, front = -Z), for the makeup
 function faceTexels(bind = false) {
-  const e = state.equipped.face || state.base.fc;
+  const e = faceEntry();
   const head = state.bones.get('Bip01_Head');
   if (!e || !head) return [];
   state.root.updateMatrixWorld(true);
@@ -1334,30 +1808,76 @@ function faceTexels(bind = false) {
 const quantile = (arr, q) => { if (!arr.length) return NaN; const a = [...arr].sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(q * a.length))]; };
 // eye height on the face, from the top of the face (0) to the chin (1), when the irises cannot be found
 const EYE_LINE = 0.56;
+// Default placement of the glasses, character by character, on top of the measured fit and
+// under the user's own adjustment (state.adjust), in half face widths. Set against the game's
+// own glasses (the "spin" glasses of every character) and by eye.
+// line: height of the eyes between the top of the face (0) and the chin (1), for the faces
+// whose irises cannot be found; y: up; z: forward; s: size; ear: [y, z] of the top of the
+// ears from the eyes, where they are not found on the face model (Nell: her skull is as wide)
+const GLASSES_FIT = {
+  a_azer: { line: 0.29 },
+  d_max: { y: 0.1 },
+  j_nell: { ear: [0.15, -1.2] },
+};
 // returns { matrix: canonical frame -> head bone, params for extras.js }
 function procFit(kind) {
   const h = heads[state.char.folder] || { top: -1.2, chin: 0.05, half: 0.75, front: 0.75 };
-  const u = h.half;
+  let u = h.half;
   const face = headVerts([state.base.fc, state.equipped.face]);
   let origin; // [up, front] in head-bone units
   const params = {};
   if (kind === 'glasses') {
     const top = -h.top, chin = -h.chin;
+    const fix = GLASSES_FIT[state.char.folder] || {};
     const eye = eyeCenter();
-    const eyeUp = eye ? eye.up : top + (chin - top) * EYE_LINE;
+    // the irises as posed, else as measured on the base face (heads.json), else a usual height
+    const eyeUp = eye ? eye.up : fix.line != null ? top + (chin - top) * fix.line : h.eye != null ? -h.eye : top + (chin - top) * EYE_LINE;
+    const s = fix.s || 1, u0 = u;
+    u *= s; // the glasses' own unit: everything below is measured in it
     params.eyeX = eye ? eye.side / u : null;
     // surface of the face around the eyes, and the face's width at that height
     let front = -Infinity, wide = 0;
     for (const [up, side, fr] of face) {
-      if (Math.abs(up - eyeUp) > 0.14 * u) continue;
-      const s = Math.abs(side);
-      if (s > 0.2 * u && s < 0.65 * u) front = Math.max(front, fr);
-      wide = Math.max(wide, s);
+      if (Math.abs(up - eyeUp) > 0.14 * u0) continue;
+      const sd = Math.abs(side);
+      if (sd > 0.2 * u0 && sd < 0.65 * u0) front = Math.max(front, fr);
+      wide = Math.max(wide, sd);
     }
-    if (!isFinite(front)) front = h.front - 0.15 * u;
-    origin = [eyeUp, front + 0.1 * u];
-    params.headW = (wide || u) / u;
-    params.earZ = -(front + 0.1 * u - (h.front - u)) / u - 0.05;
+    if (!isFinite(front)) front = h.front - 0.15 * u0;
+    origin = [eyeUp + (fix.y || 0) * u0, front + (0.1 + (fix.z || 0)) * u0];
+    params.headW = (wide || u0) / u;
+    // where the temples rest: the top of the ears (the widest part of the face model), a
+    // little inside their tips; kept near the eye line when the ears are not found cleanly
+    const ev = earVerts();
+    if (ev) {
+      const maxS = Math.max(...ev.ear.map((q) => Math.abs(q[1])));
+      // the wide part of the face model, kept to the depth of the ears' tips: on some faces
+      // the side of the head further forward is as wide (Kooh)
+      const tips = ev.ear.filter((q) => Math.abs(q[1]) > maxS * 0.93);
+      const zc = tips.reduce((t, q) => t + q[2], 0) / tips.length;
+      const flare = ev.ear.filter((q) => Math.abs(q[1]) > maxS * 0.86 && Math.abs(q[2] - zc) < 0.2 * u0);
+      const fr = flare.reduce((t, q) => t + q[2], 0) / flare.length;
+      params.ear = [
+        0.9 * maxS / u,
+        fix.ear ? fix.ear[0] : THREE.MathUtils.clamp((Math.max(...flare.map((q) => q[0])) - origin[0]) / u, -0.05, 0.25),
+        fix.ear ? fix.ear[1] : THREE.MathUtils.clamp((fr - origin[1]) / u, -1.4, -0.7),
+      ];
+    }
+    // the face seen from the front and from the sides (ray casts on its triangles): the glasses
+    // come forward where a cheek or a brow is in the way, the temples go round the face
+    const shell = headShell([state.base.fc, state.equipped.face]);
+    const ray = new THREE.Raycaster();
+    const cast = (from, dir) => { ray.set(from, dir); return ray.intersectObject(shell, false)[0]?.point; };
+    const [oUp, oFr] = origin, back = new THREE.Vector3(0, 0, -1);
+    params.face = (x, y) => { const q = cast(new THREE.Vector3(x * u, oUp + y * u, 50), back); return q ? (q.z - oFr) / u : -Infinity; };
+    params.side = (y, z) => {
+      let w = 0;
+      for (const sx of [1, -1]) {
+        const q = cast(new THREE.Vector3(sx * 50, oUp + y * u, oFr + z * u), new THREE.Vector3(-sx, 0, 0));
+        if (q) w = Math.max(w, Math.abs(q.x));
+      }
+      return w / u;
+    };
   } else if (kind === 'hair') {
     // centre of the skull: the face mask's top is 0.75 above it, one face half-width behind its front
     origin = [-h.top - 0.75 * u, h.front - u];
@@ -1383,6 +1903,8 @@ function procFit(kind) {
     const topUp = surfaceAt(0);
     origin = [topUp, zc];
     params.surface = (s) => (surfaceAt(s * u) - topUp) / u;
+    // height of the hair right under a point (canonical x, z): the ears' base follows it
+    params.height = (x, z) => (hitAt(x * u, zc + z * u) - topUp) / u;
     // half-width of the hair at a given height (rays cast inward from both sides)
     const left = new THREE.Vector3(-1, 0, 0), right = new THREE.Vector3(1, 0, 0);
     params.side = (y) => {
@@ -1403,6 +1925,8 @@ function procFit(kind) {
   ).setPosition(-origin[0], 0, origin[1]);
   return { matrix, params };
 }
+
+Object.assign(window.__viewer, { procFit: (kind) => procFit(kind), fitHairUnderHat: () => fitHairUnderHat(), earVerts: () => earVerts(), eyeCenter: () => eyeCenter() }); // console debugging
 
 // Lowest point of the character's ears in head-bone space ({up, side, front}): the face model
 // carries the ears, they are its widest part; the lobe is the bottom of that part.
@@ -1513,7 +2037,7 @@ function piercingSpots() {
   const ev = earVerts();
   const ear = ev?.ear || [];
   const lobe = earLobe() || { up: -h.chin + 0.35 * u, side: maxS, front: h.front - u };
-  const H = Math.max((ev ? ev.top : lobe.up + 0.6 * u) - lobe.up, 0.35 * u);
+  const H0 = Math.max((ev ? ev.top : lobe.up + 0.6 * u) - lobe.up, 0.35 * u);
   // the ear seen from the side: rays cast inward at a given height, swept from back to front;
   // the ear is the run of hits around the widest one
   const shell = headShell([state.base.fc]);
@@ -1525,6 +2049,22 @@ function piercingSpots() {
   };
   const fr = (ear.length ? ear : pts).map((q) => q[2]);
   const z0 = Math.min(...fr) - 0.1 * u, z1 = Math.max(...fr) + 0.1 * u;
+  let H = H0;
+  // how far the ear stands out of the head at a height (f of H)
+  const standOut = (f) => {
+    const y = lobe.up + f * H0, ss = [];
+    for (let k = 0; k < 24; k++) ss.push(sideAt(y, z0 + (k / 23) * (z1 - z0)));
+    const fin = ss.filter(isFinite);
+    return fin.length ? Math.max(...fin) - Math.min(...fin) : 0;
+  };
+  // the ear's top: the flare's top may be the head's widest part over a small ear (Nell);
+  // keep the height where the ear still stands out a third as far as at its middle
+  {
+    const mid = standOut(0.45);
+    let top = 1;
+    for (let f = 0.6; f <= 1.001; f += 0.05) if (standOut(f) < Math.max(0.05 * u, mid / 3)) { top = f - 0.05; break; }
+    H = Math.max(H0 * top, 0.35 * u);
+  }
   const band = (f) => {
     const y = lobe.up + f * H, K = 48;
     const zs = Array.from({ length: K }, (_, k) => z0 + (k / (K - 1)) * (z1 - z0));
@@ -1532,10 +2072,16 @@ function piercingSpots() {
     let m = 0;
     ss.forEach((v, k) => { if (v > ss[m]) m = k; });
     if (!isFinite(ss[m])) return { y, s: lobe.side, f0: lobe.front - 0.15 * u, f1: lobe.front + 0.15 * u, at: () => lobe.side };
+    // the ear: the run of hits standing out less than `drop` below the widest one. An ear tilted
+    // away from the head is wide at the back only, so drop reaches toward the cheek; it stays
+    // under half of how far the ear stands out, else an ear flat on the head runs onto the cheek.
+    const low = Math.min(...ss.filter(isFinite));
+    const drop = Math.min(0.2 * u, Math.max(0.06 * u, 0.45 * (ss[m] - low)));
     let a = m, b = m;
-    while (a > 0 && ss[a - 1] > ss[m] - 0.12 * u) a--;
-    while (b < K - 1 && ss[b + 1] > ss[m] - 0.12 * u) b++;
-    return { y, s: ss[m], f0: zs[a], f1: zs[b], at: (z) => { const v = sideAt(y, z); return isFinite(v) ? v : ss[m]; } };
+    while (a > 0 && ss[a - 1] > ss[m] - drop) a--;
+    while (b < K - 1 && ss[b + 1] > ss[m] - drop) b++;
+    const f0 = zs[a], f1 = zs[b];
+    return { y, s: ss[m], f0, f1, at: (z) => { const v = sideAt(y, z); return isFinite(v) && v > ss[m] - 0.35 * u ? v : ss[m]; } };
   };
   const onEar = (f, t, inset = 0) => { const b = band(f); const z = b.f0 + t * (b.f1 - b.f0); return V(b.at(z) - inset * u + 0.01 * u, b.y, z); };
   const out = {};
@@ -1602,8 +2148,12 @@ function piercingSpots() {
     }
   }
   // the mouth: the band of darker texels with the most of them, on the middle of the face between nose and chin
+  // the makeup's reading first (contrast with the rows around it: a beard or a chin shadow below
+  // does not win over the lips), then the darkest band, then a guess between nose and chin
   let mouth = nose.up + 0.42 * (chin - nose.up);
-  {
+  const mb = eye.side ? mouthBand(tx, { up: eye.up, side: eye.side }, (eye.front ?? nose.front) - (eye.front != null ? 0.45 : 1.3) * eye.side, skinL) : null;
+  if (mb && mb.up < nose.up - 0.08 * u && mb.up > chin + 0.1 * u) mouth = mb.up;
+  else {
     const lo = chin + 0.1 * (nose.up - chin), hi = nose.up - 0.12 * u;
     const M = tx.filter((t) => !t.iris && t.l < skinL * 0.8 && Math.abs(t.side) < 0.16 * u && t.up < hi && t.up > lo);
     const bin = 0.03 * u, hist = new Map();
@@ -1620,12 +2170,27 @@ function piercingSpots() {
   face('bridge', 0, Math.min(eye.up + 0.02 * u, brow ? brow.up - 0.12 * u : Infinity), X, { len: 0.19 });
   face('nostril', 0.08 * u, nose.up - 0.04 * u);
   out.septum = { p: V(0, nose.up - 0.085 * u, nose.front - 0.04 * u), n: X, ring: 0.026 };
-  face('medusa', 0, (nose.up + mouth) / 2 + 0.02 * u);
-  face('monroe', 0.13 * u, mouth + 0.09 * u);
-  face('lip', 0.1 * u, mouth - 0.05 * u);
+  // medusa: halfway between the septum and the mouth, clear of the septum's ring; monroe: above
+  // the corner of the upper lip. Both stay under the nose on the small faces (nose close to mouth).
+  const gap = nose.up - mouth;
+  face('medusa', 0, mouth + Math.max(0.05 * u, 0.5 * (gap - 0.085 * u)));
+  face('monroe', 0.13 * u, mouth + Math.min(0.09 * u, 0.55 * gap));
+  // lip: through the lower lip; a ring goes round the lip's edge, its top above the mouth line
+  face('lip', 0.1 * u, mouth - 0.05 * u, null, { lift: 0.06 });
   face('labret', 0, mouth - 0.13 * u);
   face('dimple', 0.42 * u, mouth + 0.02 * u);
+  // jewel size: u (half the face width) times the size of the feature it sits on, against the
+  // middle of the 14 characters (ear height 0.6 u, nose tip to mouth 0.26 u, eye from the middle
+  // 0.42 u); square root, so a big ear or a tiny nose changes the jewels less than the feature
+  const zk = (r) => Math.min(1.3, Math.max(0.72, Math.sqrt(r)));
+  const kEar = zk(H / u / 0.6), kNose = zk(gap / u / 0.26), kEye = zk(eye.side / u / 0.42);
+  for (const [id, s] of Object.entries(out)) {
+    s.k = ['eyebrow', 'bridge'].includes(id) ? kEye : ['nostril', 'septum', 'medusa', 'monroe', 'lip', 'labret', 'dimple'].includes(id) ? kNose : kEar;
+    // the industrial's bar spans the ear: its length stays the measured one
+    if (id === 'industrial') s.len /= s.k;
+  }
   shell.geometry.dispose();
+  piercingSpots.last = { eye, nose, mouth, chin, brow, u, lobe, H, kEar, kNose, kEye };
   return { out, u };
 }
 function piercingPlacements(slot) {
@@ -1643,7 +2208,7 @@ function piercingPlacements(slot) {
     if (!c || !spot || c.side === 'off') continue;
     const jewel = jewels.includes(c.jewel) ? c.jewel : jewels[0];
     const sides = centre ? [1] : c.side === 'both' ? [1, -1] : [c.side === 'L' ? ls : -ls];
-    for (const sx of sides) places.push({ bone: head, params: { jewel, len: spot.len, ring: spot.ring }, matrix: spotMatrix(spot, sx, centre, u) });
+    for (const sx of sides) places.push({ bone: head, params: { jewel, len: spot.len, ring: spot.ring, lift: spot.lift }, matrix: spotMatrix(spot, sx, centre, u) });
   }
   return places;
 }
@@ -1656,7 +2221,8 @@ function spotMatrix(spot, sx, centre, u) {
   const ref = Math.abs(z.y) > 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
   const y = ref.addScaledVector(z, -ref.dot(z)).normalize();
   const x = new THREE.Vector3().crossVectors(y, z);
-  const m = new THREE.Matrix4().makeBasis(x.multiplyScalar(u), y.multiplyScalar(u), z.clone().multiplyScalar(u)).setPosition(p);
+  const s = u * (spot.k || 1); // the jewel's own scale (piercingSpots: size of the feature)
+  const m = new THREE.Matrix4().makeBasis(x.multiplyScalar(s), y.multiplyScalar(s), z.clone().multiplyScalar(s)).setPosition(p);
   return toBone.multiply(m);
 }
 
@@ -1692,6 +2258,11 @@ function procPlacements(item, slot) {
   return [{ bone: head, ...procFit(kind) }];
 }
 
+// the ears' adjustment for extras.js; one ear only: its side in the canonical frame (as the piercings)
+function earAdj(slot) {
+  const a = state.adjust[slot] || {};
+  return a.only ? { ...a, onlySign: a.only === 'L' ? leftSign() : -leftSign() } : a;
+}
 // build an extras.js accessory on its bones (once per side for earrings and bracelets);
 // meshes[0] carries the anchors so disposePiece removes them
 function loadProcPiece(item, slot) {
@@ -1708,10 +2279,13 @@ function loadProcPiece(item, slot) {
   if (!places.length) throw new Error('Pas d\'os pour placer cet accessoire sur ce perso');
   const meshes = [], anchors = [];
   for (const { bone, matrix, params } of places) {
-    const { group, meshes: ms } = buildProc(item.proc, params, procMaterial);
+    const { group, meshes: ms } = buildProc(item.proc, item.proc.kind === 'ears' ? { ...params, adj: earAdj(slot) } : params, procMaterial);
     const anchor = new THREE.Group();
     anchor.matrixAutoUpdate = false;
     anchor.matrix.copy(matrix);
+    // measured on the arm as the silhouette shapes it now: keep that shape's D undone,
+    // so followBody can apply the next one without measuring again
+    anchor.userData.fit = { base: matrix.clone(), bone: bone.name, D0inv: boneD(bone.name).invert() };
     const adj = new THREE.Group();
     adj.name = 'adjust';
     adj.add(group);
@@ -1747,6 +2321,15 @@ const ADJUST_BY_KIND = {
   earrings: [['y', 'Hauteur', -0.3, 0.3, 0], ['z', 'Avant / arrière', -0.3, 0.3, 0], ['x', 'Écart', -0.2, 0.2, 0], ['s', 'Taille', 0.5, 2, 1]],
   bracelet: [['y', 'Position sur le bras', -2.5, 0.8, 0], ['s', 'Taille', 0.7, 1.6, 1]],
   piercings: [['s', 'Taille des bijoux', 0.5, 2.5, 1]],
+  // ears: the first three move the pair as it is; the others (6th field true) rebuild the
+  // ears, since their base is fitted to the hair (extras.js buildEars reads fit.adj)
+  ears: [
+    ['y', 'Hauteur', -0.6, 0.6, 0], ['z', 'Avant / arrière', -0.5, 0.5, 0], ['s', 'Taille', 0.6, 1.6, 1],
+    ['ex', 'Écart', -0.35, 0.35, 0, true], ['ed', 'Enfoncement', -0.1, 0.25, 0, true],
+    ['et', 'Inclinaison', -0.6, 0.6, 0, true], ['ep', 'Bascule', -0.6, 0.6, 0, true], ['ey', 'Orientation', -0.8, 0.8, 0, true],
+    ['el', 'Longueur', 0.6, 1.6, 1, true], ['ew', 'Largeur', 0.6, 1.6, 1, true],
+    ['ef', 'Pli du bout', -1.2, 1.6, 0, true], ['ec', 'Creux', 0, 2, 1, true],
+  ],
 };
 const adjustFor = (slot) => ADJUST_BY_KIND[state.equipped[slot]?.item.proc?.kind] || ADJUST;
 function applyAdjust(slot) {
@@ -1929,7 +2512,15 @@ async function loadPiece(item) {
     const bones = sk.bones.map(mapBone);
     const mats = (Array.isArray(src.material) ? src.material : [src.material]).map((m) => {
       const orig = m.userData.texture || '';
-      return makeMaterial(swap[orig.toLowerCase()] || orig, item.folder, item.combo ? hairMatch : null);
+      const name = swap[orig.toLowerCase()] || orig;
+      const os = cross ? ownerSkin(item._owner) : null; // used by hair textures only
+      const mat = makeMaterial(name, item.folder, item.combo ? hairMatch : null, os ? { value: os } : null);
+      // the tights item: its texture repaints the skin texture `orig`
+      if (/^clo_tights_/i.test(name)) {
+        const skin = findTexture(orig, item.folder);
+        if (skin) setTightsSkin(mat, name, loadTexture(skin[0]));
+      }
+      return mat;
     });
     const mesh = new THREE.SkinnedMesh(src.geometry, mats.length > 1 ? mats : mats[0]);
     mesh.name = item.model;
@@ -2015,8 +2606,246 @@ function disposePiece(entry) {
     m.removeFromParent();
     m.userData.extraBones?.forEach((b) => b.removeFromParent());
     (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => x.dispose());
+    if (m.userData.hatGeo && !m.userData.bustGeo) m.geometry.dispose();
     disposeBody(m);
   });
+}
+
+// ---------- hair under the hat ----------
+// A hat made for the default hair (or worn over another hairstyle) lets the bigger hair pass
+// through it. Seen from the middle of the skull, in the space of the head bone, the hat's
+// innermost surface along each direction is its shell H; the hair is pressed under it:
+// along each direction, what lies between 0.75 H and the hair's outermost point R is squeezed
+// between 0.75 H and H minus a margin (the layers of the hair keep their order, nothing that
+// was already inside moves). The shell is ray cast on a grid of directions; directions the hat
+// does not cover (under the brim, an open top) leave the hair as it is, with a soft edge, and
+// so does hair far outside the shell (a long strand hanging past a brim).
+// On the character, positions are worked out at the current pose and written into the mesh's
+// own geometry (the bust, body.js, starts from them); the thumbnails do the same in bind pose.
+const HG = { NL: 40, NA: 96, LAT: Math.PI * 0.82 };
+const _hatM = new THREE.Matrix4(), _hatM2 = new THREE.Matrix4(), _hatV = new THREE.Vector3();
+// middle of the skull (head space: -X up, Y side, +Z front) and the skull height, from heads.json
+function skullCentre(hd) {
+  const Hs = hd.chin - hd.skull.crown;
+  return { Hs, c: new THREE.Vector3(hd.skull.crown + 0.45 * Hs, 0, (hd.skull.back + hd.front) / 2 - 0.1 * Hs) };
+}
+// per vertex: geometry space -> head space, at the current pose (skinning + bind matrices)
+function headMatrices(mesh, headInv) {
+  const g = mesh.geometry, n = g.attributes.position.count;
+  const si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+  const sk = mesh.skeleton;
+  sk.update();
+  const bm = sk.boneMatrices; // bone.matrixWorld * boneInverse, per bone
+  const pre = new THREE.Matrix4().multiplyMatrices(headInv, mesh.matrixWorld).multiply(mesh.bindMatrixInverse);
+  const out = new Float32Array(n * 16);
+  const e = _hatM.elements;
+  for (let v = 0; v < n; v++) {
+    e.fill(0);
+    for (let k = 0; k < 4; k++) {
+      const w = sw.getComponent(v, k);
+      if (!w) continue;
+      const b = si.getComponent(v, k) * 16;
+      for (let i = 0; i < 16; i++) e[i] += w * bm[b + i];
+    }
+    _hatM2.multiplyMatrices(pre, _hatM).multiply(mesh.bindMatrix);
+    out.set(_hatM2.elements, v * 16);
+  }
+  return out;
+}
+// head-space points relative to c: one matrix per vertex (M, 16 floats each) or one for all
+function headPoints(pos, M, c) {
+  const n = pos.count, P = new Float32Array(n * 3);
+  if (M.isMatrix4) _hatM.copy(M);
+  for (let v = 0; v < n; v++) {
+    _hatV.fromBufferAttribute(pos, v).applyMatrix4(M.isMatrix4 ? _hatM : _hatM.fromArray(M, v * 16)).sub(c);
+    P[v * 3] = _hatV.x; P[v * 3 + 1] = _hatV.y; P[v * 3 + 2] = _hatV.z;
+  }
+  return P;
+}
+// triangles of a mesh drawn with the hat's own materials: not the hair it may still carry,
+// nor what is not drawn. hairMat(material) tells hair materials apart.
+function shellTris(geometry, materials, hairMat) {
+  const idx = geometry.index, n = geometry.attributes.position.count;
+  const mats = [].concat(materials);
+  const groups = geometry.groups.length ? geometry.groups : [{ start: 0, count: idx ? idx.count : n, materialIndex: 0 }];
+  const out = [];
+  for (const gr of groups) {
+    const mat = mats[gr.materialIndex] || mats[0];
+    if (!mat || mat.visible === false || hairMat(mat)) continue;
+    for (let t = gr.start; t + 2 < gr.start + gr.count; t++) out.push(idx ? idx.getX(t) : t);
+  }
+  return out;
+}
+const latOf = (x, r) => Math.acos(Math.max(-1, Math.min(1, -x / r)));
+// innermost hat surface per direction: shells = [{ P (relative to the centre), tris }]
+function hatShell(shells) {
+  const { NL, NA, LAT } = HG;
+  const H = new Float32Array(NL * NA).fill(Infinity);
+  const D = [];
+  for (let l = 0; l < NL; l++) for (let a = 0; a < NA; a++) {
+    const t = (l + 0.5) / NL * LAT, f = (a + 0.5) / NA * 2 * Math.PI - Math.PI;
+    D.push([-Math.cos(t), Math.sin(t) * Math.sin(f), Math.sin(t) * Math.cos(f)]);
+  }
+  const ll = [[0, 0], [0, 0], [0, 0]];
+  for (const { P, tris } of shells) {
+    for (let t = 0; t + 2 < tris.length; t += 3) {
+      const i0 = tris[t] * 3, i1 = tris[t + 1] * 3, i2 = tris[t + 2] * 3;
+      const A = [P[i0], P[i0 + 1], P[i0 + 2]], B = [P[i1], P[i1 + 1], P[i1 + 2]], C = [P[i2], P[i2 + 1], P[i2 + 2]];
+      [A, B, C].forEach((q, k) => { const r = Math.hypot(q[0], q[1], q[2]) || 1; ll[k][0] = latOf(q[0], r); ll[k][1] = Math.atan2(q[1], q[2]); });
+      let l0 = Math.min(ll[0][0], ll[1][0], ll[2][0]);
+      const l1 = Math.max(ll[0][0], ll[1][0], ll[2][0]);
+      let a0 = Math.min(ll[0][1], ll[1][1], ll[2][1]), a1 = Math.max(ll[0][1], ll[1][1], ll[2][1]);
+      if (a1 - a0 > Math.PI || l0 < 2 * LAT / NL) { a0 = -Math.PI; a1 = Math.PI; } // across the seam, or round the top
+      if (l0 < 2 * LAT / NL) l0 = 0;
+      const L0 = Math.max(0, Math.floor(l0 / LAT * NL - 1)), L1 = Math.min(NL - 1, Math.ceil(l1 / LAT * NL));
+      const Q0 = Math.max(0, Math.floor((a0 + Math.PI) / (2 * Math.PI) * NA - 1)), Q1 = Math.min(NA - 1, Math.ceil((a1 + Math.PI) / (2 * Math.PI) * NA));
+      // Möller–Trumbore from the centre along each direction of the box
+      const e1 = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], e2 = [C[0] - A[0], C[1] - A[1], C[2] - A[2]];
+      for (let l = L0; l <= L1; l++) for (let a = Q0; a <= Q1; a++) {
+        const d = D[l * NA + a];
+        const px = d[1] * e2[2] - d[2] * e2[1], py = d[2] * e2[0] - d[0] * e2[2], pz = d[0] * e2[1] - d[1] * e2[0];
+        const det = e1[0] * px + e1[1] * py + e1[2] * pz;
+        if (Math.abs(det) < 1e-12) continue;
+        const inv = 1 / det, tx = -A[0], ty = -A[1], tz = -A[2];
+        const u = (tx * px + ty * py + tz * pz) * inv;
+        if (u < 0 || u > 1) continue;
+        const qx = ty * e1[2] - tz * e1[1], qy = tz * e1[0] - tx * e1[2], qz = tx * e1[1] - ty * e1[0];
+        const w = (d[0] * qx + d[1] * qy + d[2] * qz) * inv;
+        if (w < 0 || u + w > 1) continue;
+        const dist = (e2[0] * qx + e2[1] * qy + e2[2] * qz) * inv;
+        if (dist > 0 && dist < H[l * NA + a]) H[l * NA + a] = dist;
+      }
+    }
+  }
+  return H;
+}
+// grid value at a direction (bilinear over the finite cells; out[1] = share of the four that are)
+function gridAt(G, lat, lon, out) {
+  const { NL, NA, LAT } = HG;
+  const fl = lat / LAT * NL - 0.5, fa = (lon + Math.PI) / (2 * Math.PI) * NA - 0.5;
+  const l0 = Math.floor(fl), a0 = Math.floor(fa), tl = fl - l0, ta = fa - a0;
+  let s = 0, ws = 0;
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+    const l = Math.min(NL - 1, Math.max(0, l0 + i)), a = ((a0 + j) % NA + NA) % NA;
+    const w = (i ? tl : 1 - tl) * (j ? ta : 1 - ta);
+    const v = lat > LAT ? Infinity : G[l * NA + a];
+    if (Number.isFinite(v)) { s += w * v; ws += w; }
+  }
+  out[0] = ws ? s / ws : Infinity; out[1] = ws;
+  return out;
+}
+// the hair pressed under the shell H: for each hair point set (relative to the centre), the
+// factor its distance to the centre is multiplied by (null: nothing moves)
+function squeezeHair(H, sets, Hs) {
+  const { NL, NA, LAT } = HG;
+  // reach: hair farther out than this past the shell is not under the hat (a strand hanging
+  // beside a brim). Over the top of the head there is no such limit: an ahoge or a bow on top
+  // goes under the hat whole.
+  const margin = 0.012 * Hs, inner = 0.75;
+  const reachAt = (lat) => 0.35 * Hs / Math.max(1e-4, THREE.MathUtils.smoothstep(lat, 1.3, 1.85));
+  const hv = [0, 0], rv = [0, 0];
+  // outermost hair under the hat, per cell, then around each cell (a strand between two cells
+  // is pressed like its neighbours)
+  const R = new Float32Array(NL * NA);
+  for (const P of sets) for (let v = 0; v < P.length; v += 3) {
+    const x = P[v], y = P[v + 1], z = P[v + 2], r = Math.hypot(x, y, z) || 1;
+    const lat = latOf(x, r);
+    if (lat >= LAT) continue;
+    if (gridAt(H, lat, Math.atan2(y, z), hv)[1] && r > hv[0] + reachAt(lat)) continue;
+    const l = Math.min(NL - 1, Math.floor(lat / LAT * NL)), a = Math.min(NA - 1, Math.floor((Math.atan2(y, z) + Math.PI) / (2 * Math.PI) * NA));
+    if (r > R[l * NA + a]) R[l * NA + a] = r;
+  }
+  const Rm = new Float32Array(NL * NA);
+  for (let l = 0; l < NL; l++) for (let a = 0; a < NA; a++) {
+    let mx = 0;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const k = l + i;
+      if (k >= 0 && k < NL) mx = Math.max(mx, R[k * NA + ((a + j) % NA + NA) % NA]);
+    }
+    Rm[l * NA + a] = mx;
+  }
+  return sets.map((P) => {
+    let S = null;
+    for (let v = 0; v < P.length / 3; v++) {
+      const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2], r = Math.hypot(x, y, z);
+      if (!r) continue;
+      const lat = latOf(x, r), lon = Math.atan2(y, z);
+      gridAt(H, lat, lon, hv);
+      if (!hv[1]) continue;
+      const lim = hv[0] - margin, a = inner * hv[0], reach = reachAt(lat);
+      if (r <= a || r >= hv[0] + reach) continue;
+      gridAt(Rm, lat, lon, rv);
+      const top = Math.max(Math.min(rv[0], hv[0] + reach), r);
+      if (top <= lim) continue;
+      let r2 = a + (r - a) * Math.max(0, lim - a) / (top - a);
+      const far = THREE.MathUtils.smoothstep(r, hv[0] + 0.5 * reach, hv[0] + reach);
+      r2 = r + hv[1] * (1 - far) * (r2 - r); // soft edges where the hat stops and far out
+      if (Math.abs(r2 - r) < 1e-6) continue;
+      (S ||= new Float32Array(P.length / 3).fill(1))[v] = r2 / r;
+    }
+    return S;
+  });
+}
+function fitHairUnderHat() {
+  if (!state) return;
+  const hairMeshes = [];
+  for (const code of ['ha', 'hb']) for (const m of state.base[code]?.meshes || []) if (m.visible) hairMeshes.push(m);
+  for (const m of state.equipped.hair?.meshes || []) hairMeshes.push(m);
+  // a hat that hides the hair brings its own: nothing to press (a wig, a hat made with its hair)
+  const hat = state.equipped.hat;
+  const shell = hat && !hat.item.hides?.includes('ha') ? hat.meshes.filter((m) => m.visible) : [];
+  const head = state.bones.get('Bip01_Head');
+  const hd = heads[state.char.folder];
+  const all = new Set([...hairMeshes, ...Object.values(state.equipped).flatMap((e) => e.meshes), ...Object.values(state.base).flatMap((e) => e.meshes)]);
+  // back to the hair as made
+  for (const m of all) {
+    const hg = m.userData.hatGeo;
+    if (!hg?.moved) continue;
+    m.geometry.attributes.position.array.set(hg.pos0);
+    if (m.userData.bustGeo) { m.userData.bustGeo.pos0.set(hg.pos0); m.userData.bustGeo.moved = true; }
+    m.geometry.attributes.position.needsUpdate = true;
+    hg.moved = false;
+  }
+  if (!shell.length || !head || !hd?.skull || !hairMeshes.length) return;
+  // the hair's own geometry, as made (the bust is put back on top of it by updateBody)
+  for (const m of hairMeshes) if (m.userData.bustGeo?.moved) m.geometry.attributes.position.array.set(m.userData.bustGeo.pos0);
+  state.root.updateMatrixWorld(true);
+  const headInv = head.matrixWorld.clone().invert();
+  const { Hs, c } = skullCentre(hd);
+  const H = hatShell(shell.map((m) => ({
+    P: headPoints(m.geometry.attributes.position, headMatrices(m, headInv), c),
+    tris: shellTris(m.geometry, m.material, (x) => x.userData.tintKey === 'hair'),
+  })));
+  if (!H.some(Number.isFinite)) return;
+  const recs = hairMeshes.map((m) => {
+    const M = headMatrices(m, headInv);
+    return { m, M, P: headPoints(m.geometry.attributes.position, M, c) };
+  });
+  const S = squeezeHair(H, recs.map((r) => r.P), Hs);
+  const inv = new THREE.Matrix4(), p = new THREE.Vector3();
+  let moved = 0;
+  recs.forEach(({ m, M, P }, k) => {
+    const s = S[k];
+    if (!s) return;
+    // own copy of the geometry (the source is shared with the glb cache and the thumbnails)
+    if (!m.userData.hatGeo) {
+      if (!m.userData.bustGeo) m.geometry = m.geometry.clone();
+      m.userData.hatGeo = { pos0: m.geometry.attributes.position.array.slice(), moved: false };
+    }
+    const out = m.geometry.attributes.position.array;
+    for (let v = 0; v < s.length; v++) {
+      if (s[v] === 1) continue;
+      // back from head space to the geometry's: the inverse of this vertex's matrix
+      p.set(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]).multiplyScalar(s[v]).add(c).applyMatrix4(inv.fromArray(M, v * 16).invert());
+      out[v * 3] = p.x; out[v * 3 + 1] = p.y; out[v * 3 + 2] = p.z;
+      moved++;
+    }
+    m.userData.hatGeo.moved = true;
+    if (m.userData.bustGeo) { m.userData.bustGeo.pos0.set(out); m.userData.bustGeo.moved = true; }
+    m.geometry.attributes.position.needsUpdate = true;
+    m.geometry.computeBoundingSphere();
+  });
+  return moved;
 }
 
 // body pieces: hidden when an equipped item replaces or covers them, unless forced in the panel.
@@ -2064,7 +2893,9 @@ function refreshVisibility() {
   }
   applyBuiltinEarrings();
   applyTights();
+  updateScalp();
   buildColors();
+  fitHairUnderHat();
   // the chest follows the outside of what is visible
   if (body.bust) updateBody();
 }
@@ -2072,27 +2903,165 @@ function refreshVisibility() {
 // Tights (data/clothes, slot "tights"): shoes and bottoms often carry a piece of bare leg
 // painted with the skin texture. While tights are worn, those skin materials take the tights
 // texture (the same skin atlas, repainted only on the legs), so the legs stay covered.
+// The face model goes round to the back of the skull, painted as skin. The game's hairstyles
+// cover it, but a cut ponytail (data/hair variants), a hairstyle of another character or a
+// combo can leave a bare patch over the nape. While a hairstyle is worn, the back of the skull
+// takes the hair colour (a little darker, like the shade under the hair).
+const scalpBox = new WeakMap();
+function updateScalp(tries = 20) {
+  const U = scalpUniforms;
+  const fc = state.base.fc;
+  const hair = state.equipped.hair;
+  const on = !!(fc && hair && !hair.item.proc && fc.meshes.some((m) => m.visible) && hair.meshes.some((m) => m.visible));
+  U.uScalpCol.value.w = on ? 1 : 0;
+  if (!on) return;
+  const m0 = fc.meshes[0];
+  if (!scalpBox.has(m0.geometry)) {
+    // front of the head in the mesh's bind space: the head bone's +Z (see tools/hair_variants.py)
+    const sk = m0.skeleton, i = sk?.bones.findIndex((b) => b.name === 'Bip01_Head') ?? -1;
+    const f = new THREE.Vector3(0, 0, -1);
+    if (i >= 0) f.set(0, 0, 1).transformDirection(m0.bindMatrix.clone().invert().multiply(sk.boneInverses[i].clone().invert()));
+    let lo = Infinity, hi = -Infinity, half = 0;
+    const p = new THREE.Vector3();
+    for (const m of fc.meshes) {
+      const pa = m.geometry.attributes.position;
+      for (let k = 0; k < pa.count; k++) {
+        p.fromBufferAttribute(pa, k);
+        const d = p.dot(f);
+        lo = Math.min(lo, d); hi = Math.max(hi, d); half = Math.max(half, Math.abs(p.x));
+      }
+    }
+    scalpBox.set(m0.geometry, { f, lo, hi, half });
+  }
+  const b = scalpBox.get(m0.geometry);
+  U.uScalpF.value.copy(b.f);
+  U.uScalp.value.set(b.hi, b.lo, 0, 0);
+  U.uScalpB.value.set(0.25, 0.35, b.half, 0);
+  const c = dominantColor('hair');
+  if (c) {
+    const lin = new THREE.Color(colorHex(c));
+    U.uScalpCol.value.set(lin.r, lin.g, lin.b, 1);
+  } else {
+    // the hair texture may still be loading
+    U.uScalpCol.value.w = 0;
+    dominantCache.delete('hair');
+    if (tries > 0) setTimeout(() => { if (state.equipped.hair === hair) updateScalp(tries - 1); }, 150);
+  }
+  markDirty();
+}
+
+// thread opacity over the skin of each tights recipe (TIGHTS in tools/clothes_variants.py;
+// fishnet: its lines, the holes are bare skin). -1: black thread, the skin share is read on the
+// texel's brightness (the shader's tights block)
+const TIGHTS_ALPHA = { 'opaques-noirs': -1, 'voile-noir': -1, 'resille': -1, 'c-teles-creme': 1, 'c-teles-gris': 1,
+  'pois': 0.92, 'rayes': 1, 'losanges': 0.95, 'bordeaux': 0.9, 'rose-y2k': 0.95 };
+function tightsAlpha(texName) {
+  const k = /^clo_tights_(.+)\.\w+$/i.exec(texName || '')?.[1]?.toLowerCase();
+  return k in TIGHTS_ALPHA ? TIGHTS_ALPHA[k] : 1;
+}
+// a material showing a tights texture over `skin` (the skin texture it repaints), or back to plain skin
+function setTightsSkin(m, tightsName, skin) {
+  const tu = m.userData.tightsU;
+  if (!tu) return;
+  tu.on.value = tightsName && skin ? 1 : 0;
+  tu.a.value = tightsName ? tightsAlpha(tightsName) : 0;
+  tu.skin.value = tightsName ? skin : null;
+}
+// uvT attribute of an item's leg piece: the skin atlas UVs of the character's leg `leg` at the
+// same place, -1 where the leg is not right under it (a boot's collar, bows). Such a piece is the
+// leg with a boot shaft painted over it; its triangles lie on the leg's, often cut differently.
+// Each triangle takes the leg triangle closest to its centre and maps its corners by barycentric
+// coordinates in that triangle's plane: one triangle never straddles a UV seam of the leg.
+const tightsUv = new WeakMap();
+function tightsTransfer(geo, leg) {
+  const done = tightsUv.get(geo);
+  if (done?.leg === leg) return done.ok;
+  const lp = leg.attributes.position, lu = leg.attributes.uv, li = leg.index;
+  const tris = [];
+  for (let k = 0, n = (li ? li.count : lp.count) / 3; k < n; k++) {
+    const ix = [0, 1, 2].map((j) => (li ? li.getX(3 * k + j) : 3 * k + j));
+    const tri = new THREE.Triangle(...ix.map((i) => new THREE.Vector3().fromBufferAttribute(lp, i)));
+    if (tri.getArea() < 1e-9) continue;
+    tris.push({ tri, uv: ix.map((i) => new THREE.Vector2().fromBufferAttribute(lu, i)), plane: tri.getPlane(new THREE.Plane()) });
+  }
+  if (!leg.boundingBox) leg.computeBoundingBox();
+  const tol = leg.boundingBox.getSize(new THREE.Vector3()).length() * 0.012;
+  const gp = geo.attributes.position, gi = geo.index;
+  const uvT = new Float32Array(gp.count * 2).fill(-1);
+  const c = new THREE.Vector3(), q = new THREE.Vector3(), b = new THREE.Vector3(), p = [0, 1, 2].map(() => new THREE.Vector3());
+  let hits = 0;
+  for (let k = 0, n = (gi ? gi.count : gp.count) / 3; k < n; k++) {
+    const ix = [0, 1, 2].map((j) => (gi ? gi.getX(3 * k + j) : 3 * k + j));
+    ix.forEach((i, j) => p[j].fromBufferAttribute(gp, i));
+    c.copy(p[0]).add(p[1]).add(p[2]).multiplyScalar(1 / 3);
+    let best = null, bd = tol;
+    for (const L of tris) {
+      const d = L.tri.closestPointToPoint(c, q).distanceTo(c);
+      if (d < bd) { bd = d; best = L; }
+    }
+    if (!best) continue;
+    hits++;
+    const { a, b: vb, c: vc } = best.tri;
+    ix.forEach((i, j) => {
+      THREE.Triangle.getBarycoord(best.plane.projectPoint(p[j], q), a, vb, vc, b);
+      uvT[2 * i] = best.uv[0].x * b.x + best.uv[1].x * b.y + best.uv[2].x * b.z;
+      uvT[2 * i + 1] = best.uv[0].y * b.x + best.uv[1].y * b.y + best.uv[2].y * b.z;
+    });
+  }
+  const ok = hits > 0;
+  if (ok) geo.setAttribute('uvT', new THREE.BufferAttribute(uvT, 2));
+  tightsUv.set(geo, { leg, ok });
+  return ok;
+}
 function applyTights() {
   const t = state.equipped.tights?.item;
   const found = t ? findTexture(t.textures?.[0], t.folder) : null;
   const map = found ? loadTexture(found[0]) : null;
   // a piece of the tights (upper / lower leg) goes when another item covers that part of the
-  // leg (boots, socks, long trousers): their own leg already wears the tights texture
+  // leg (boots, socks, long trousers): their own leg already wears the tights texture. Most
+  // boots bring their own whole leg as a sub piece (replaces "lg"): kept, the tights leg would
+  // show through the boot shaft wherever the two surfaces cross.
   if (t) {
     const covered = new Set();
-    for (const [slot, e] of Object.entries(state.equipped)) if (slot !== 'tights') (e.item.hides || []).forEach((h) => covered.add(h));
+    for (const [slot, e] of Object.entries(state.equipped)) {
+      if (slot === 'tights') continue;
+      [e.item.replaces, ...(e.item.subs || []).map((s) => s.replaces), ...(e.item.hides || [])].forEach((c) => c && covered.add(c));
+    }
     const code = new Map([t, ...(t.subs || [])].map((p) => [p.model, p.replaces]));
     state.equipped.tights.meshes.forEach((m) => { m.visible = !covered.has(code.get(m.name)); });
   }
+  // tights leg under each code (la, lb, lg), with the skin atlas it repaints
+  const legs = new Map();
+  if (t && map) {
+    const code = new Map([t, ...(t.subs || [])].map((p) => [p.model.toLowerCase(), p.replaces]));
+    for (const m of state.equipped.tights.meshes) {
+      const c = code.get(m.name.toLowerCase()), skin = [].concat(m.material)[0]?.userData.tightsU?.skin.value;
+      if (c && skin && m.geometry.attributes.uv) legs.set(c, { geo: m.geometry, skin });
+    }
+  }
   for (const [slot, e] of Object.entries(state.equipped)) {
     if (slot === 'tights' || slot === 'top') continue;
+    // pieces of this item that take the place of a leg piece
+    const legOf = new Map([e.item, ...(e.item.subs || [])].filter((p) => p.model && p.replaces).map((p) => [p.model.toLowerCase(), p.replaces]));
     for (const mesh of e.meshes || []) {
       for (const m of [].concat(mesh.material)) {
+        // a leg painted with the item's own texture (most boots of Kooh, Arin, Lucia...): its
+        // bare skin takes the tights by the skin atlas UVs of the leg under it (shader: xfer)
+        const tex = (m.userData.texName || '').toLowerCase();
+        const leg = legs.get(legOf.get(mesh.name.toLowerCase()));
+        if (m.userData.tightsU && m.userData.tintKey !== 'hair' && tex !== (t?.textures?.[3] || '').toLowerCase()) {
+          if (leg && tightsTransfer(mesh.geometry, leg.geo)) {
+            if (!m.userData.tightsXfer) { m.userData.tightsXfer = true; m.needsUpdate = true; }
+            setTightsSkin(m, t.textures[0], leg.skin);
+            m.userData.tightsU.map.value = map;
+          } else if (m.userData.tightsXfer) setTightsSkin(m, null, null);
+        }
         if (!m.map || (m.userData.texName || '').toLowerCase() !== (t?.textures?.[3] || m.userData.tightsSrc || '').toLowerCase()) continue;
         if (t) m.userData.tightsSrc = t.textures[3];
         if (!m.userData.skinMap) m.userData.skinMap = m.map;
         const want = map || m.userData.skinMap;
         if (m.map !== want) { m.map = want; m.needsUpdate = true; }
+        setTightsSkin(m, map ? t.textures[0] : null, m.userData.skinMap);
       }
     }
   }
@@ -2260,9 +3229,23 @@ function bodyPieces() {
 }
 let bodyRefit = 0, bodyFitted = '';
 // refit: the bracelets measure the wrist, which height and build change
+// silhouette deformation of a biped bone, in its own frame (identity when not deformed)
+function boneD(name) {
+  return state.rig?.D?.get(name)?.clone() || new THREE.Matrix4();
+}
+// accessories hung on a bone (bracelets) take the bone's deformation live, as the skin does
+function followBody() {
+  for (const slot of PROC_SLOTS) {
+    for (const a of state.equipped[slot]?.meshes[0]?.userData.anchors || []) {
+      const f = a.userData.fit;
+      if (f) a.matrix.copy(boneD(f.bone).multiply(f.D0inv).multiply(f.base));
+    }
+  }
+}
 function updateBody(refit = false) {
   if (!state?.rig) return;
   applyBody(state.rig, bodyPieces(), state.bones, state.root);
+  followBody();
   markDirty();
   const key = `${body.height}|${body.weight}`;
   if (!refit || key === bodyFitted) return;
@@ -2337,6 +3320,7 @@ async function loadCharacter(char) {
   scheduleCommit();
   loadAnimations(char).catch(fail);
   blinkLoad(char.folder);
+  updateIrisArt();
 }
 
 async function equip(slot, item, refit = true) {
@@ -2359,6 +3343,7 @@ async function equip(slot, item, refit = true) {
       state.equipped[slot] = { item, meshes };
       if (item.combo) setHairMatch();
     }
+    if (slot === 'top') teeWorn(state.equipped.top?.item, state.equipped.top?.meshes);
     updateBody();
     refreshVisibility();
     if (refit && ['hair', 'face', 'hat', 'top', 'gloves'].includes(slot)) await refitProc();
@@ -2369,6 +3354,76 @@ async function equip(slot, item, refit = true) {
   }
 }
 
+// ---------- shared motions ----------
+// Each character has its own clips (about 115 of the game's 261). The others are borrowed from a
+// character that has them: every skeleton is a 3ds Max Biped (same Bip01 bones, same bone axes),
+// so the rotation keys carry over as they are. The root translation is scaled to this character's
+// hip height; the other position keys are dropped (they hold the donor's bone lengths).
+// manifest.characters[].clips lists each character's clip names (build_manifest.py, app import).
+const MOTION_TWIN = { male: 'mm_nuri', mm_nuri: 'male', female: 'ff_hana', ff_hana: 'female', c_cesillia: 'cc_cesillia', cc_cesillia: 'c_cesillia' };
+const ROOT_BONE = 'Bip01';
+const clipNamesSeen = new Map(); // folder -> Set of clip names, from a loaded glb (older manifests)
+const clipNamesOf = (c) => (c.clips ? new Set(c.clips) : clipNamesSeen.get(c.folder) || null);
+// own clip names first (file order), then the rest of the game's motions
+function motionNamesFor(char, own = char.clips || clipNamesSeen.get(char.folder) && [...clipNamesSeen.get(char.folder)] || []) {
+  const names = new Set(own);
+  for (const c of manifest.characters) if (c.animations) for (const n of c.clips || []) names.add(n);
+  if (!manifest.characters.some((c) => c.clips)) Object.keys(manifest.motions || {}).forEach((n) => names.add(n));
+  return [...names];
+}
+// characters that have the clip (or may have it: clip list unknown), the closest one first
+function donorsFor(char, name) {
+  const others = manifest.characters.filter((c) => c !== char && c.folder !== char.folder && c.animations);
+  const twin = others.find((c) => c.folder === MOTION_TWIN[char.folder]);
+  return (twin ? [twin, ...others.filter((c) => c !== twin)] : others).filter((c) => clipNamesOf(c)?.has(name) ?? true);
+}
+// hip height: the Bip01 offset in the idle pose, else in the file's rest pose
+function rootLength(g) {
+  const idle = g.animations.find((c) => c.name === '기본자세') || g.animations[0];
+  const t = idle?.tracks.find((k) => k.name === ROOT_BONE + '.position');
+  if (t) return Math.hypot(t.values[0], t.values[1], t.values[2]);
+  return g.scene.getObjectByName(ROOT_BONE)?.position.length() || 0;
+}
+function retargetClip(src, donorGltf, ownGltf, donor) {
+  const bones = new Set();
+  ownGltf.scene.traverse((o) => bones.add(o.name));
+  const dl = rootLength(donorGltf), tl = rootLength(ownGltf);
+  const k = dl > 1e-6 && tl > 1e-6 ? tl / dl : 1;
+  const tracks = [];
+  for (const t of src.tracks) {
+    const dot = t.name.lastIndexOf('.');
+    const bone = t.name.slice(0, dot), prop = t.name.slice(dot + 1);
+    if (!bones.has(bone)) continue;
+    if (prop === 'quaternion') tracks.push(t.clone());
+    else if (prop === 'position' && (bone === ROOT_BONE || bone === 'Bip_Dummy')) {
+      const c = t.clone();
+      for (let i = 0; i < c.values.length; i++) c.values[i] *= k;
+      tracks.push(c);
+    }
+  }
+  const clip = new THREE.AnimationClip(src.name, src.duration, tracks);
+  clip.userData = { donor: donor.folder };
+  return clip;
+}
+// Promise<AnimationClip|null>: the clip of another character, fitted to this one (cached)
+const borrowedClips = new Map();
+function borrowClip(char, name) {
+  const key = char.folder + '|' + name;
+  if (!borrowedClips.has(key)) borrowedClips.set(key, (async () => {
+    if (!char.animations) return null;
+    const own = await loadGLB(char.animations);
+    for (const d of donorsFor(char, name)) {
+      const g = await loadGLB(d.animations).catch(() => null);
+      if (!g) continue;
+      clipNamesSeen.set(d.folder, new Set(g.animations.map((c) => c.name)));
+      const src = g.animations.find((c) => c.name === name);
+      if (src) return retargetClip(src, g, own, d);
+    }
+    return null;
+  })());
+  return borrowedClips.get(key);
+}
+
 // ---------- animations ----------
 async function loadAnimations(char) {
   const sel = $('anim');
@@ -2377,19 +3432,23 @@ async function loadAnimations(char) {
   if (!char.animations) { sel.innerHTML = '<option>Aucune animation</option>'; return; }
   const gltf = await loadGLB(char.animations);
   if (state.char !== char) return;
-  state.clips = gltf.animations;
+  const own = gltf.animations.map((c) => c.name);
+  clipNamesSeen.set(char.folder, new Set(own));
+  // state.clips[i]: the clip of option i; a borrowed one stays empty until it is first played
+  state.motions = motionNamesFor(char, own);
+  state.clips = state.motions.map((n) => gltf.animations.find((c) => c.name === n));
   sel.innerHTML = '<option value="-1">Pose de référence (T-pose)</option>';
   const groups = {};
-  state.clips.forEach((c, i) => {
-    const { fr, group } = motionInfo(c.name);
+  state.motions.forEach((name, i) => {
+    const { fr, group } = motionInfo(name);
     if (!groups[group]) { groups[group] = document.createElement('optgroup'); groups[group].label = group; }
     const o = new Option(fr, i);
-    o.title = c.name;
+    o.title = state.clips[i] ? name : name + ' (animation d\'un autre personnage)';
     groups[group].appendChild(o);
   });
   [...MOTION_GROUPS, ...Object.keys(groups)].forEach((g) => groups[g] && !groups[g].parentNode && sel.appendChild(groups[g]));
   sel.disabled = false;
-  const idle = state.clips.findIndex((c) => c.name === '기본자세');
+  const idle = state.motions.indexOf('기본자세');
   sel.value = idle >= 0 ? idle : -1;
   playClip(+sel.value);
 }
@@ -2438,6 +3497,21 @@ function playClip(i) {
   state.mixer.stopAllAction();
   state.action = null;
   if (i < 0) { resetPose(); return; }
+  if (!state.clips[i]) { // borrowed from another character: fetched and fitted the first time
+    const s = state, name = state.motions[i];
+    resetPose();
+    status('Chargement de l\'animation « ' + motionInfo(name).fr + ' »…');
+    borrowClip(s.char, name).then((clip) => {
+      if (state !== s) return;
+      if (!clip) { status('Animation introuvable chez les autres personnages', true); return; }
+      s.clips[i] = clip;
+      const d = manifest.characters.find((c) => c.folder === clip.userData.donor);
+      status('Animation de ' + (d ? shortName(d) : clip.userData.donor));
+      if (+$('anim').value === i && !state.action) playClip(i);
+    }).catch(fail);
+    return;
+  }
+  if (state.clips[i].userData?.donor) resetPose(); // bones the borrowed clip does not key: bind pose
   const a = state.mixer.clipAction(state.clips[i]);
   a.reset();
   a.fadeLoop = seamOf(state.clips[i]) > 0.035; // ~2° average gap: loop with a crossfade
@@ -2593,7 +3667,7 @@ function buildSlots() {
 function slotThumb(th, slot) {
   const cur = state.equipped[slot]?.item;
   const rendered = cur && thumbCache.get(cur.glb + '|' + (cur.textures || []).join(','));
-  if (cur && (!cur.icon || cur.variant) && typeof rendered === 'string') th.style.backgroundImage = `url("${rendered}")`;
+  if (cur && ownThumb(cur) && typeof rendered === 'string') th.style.backgroundImage = `url("${rendered}")`;
   else th.style.backgroundImage = bgImg(cur?.icon);
   if (!th.style.backgroundImage) th.textContent = (SLOT_SHORT[slot] || SLOT_LABELS[slot]).slice(0, 3);
 }
@@ -2674,8 +3748,8 @@ function buildItems() {
         n++;
         const on = group.includes(cur);
         const shown = on ? cur : group[0];
-        const b = card(itemName(shown), shown.variant ? null : shown.icon, on, group.length > 1 ? group.length : '', shown.variant ? '✂' : '');
-        if (!shown.icon || shown.variant) wantThumb(b.querySelector('.img'), shown);
+        const b = card(itemName(shown), ownThumb(shown) ? null : shown.icon, on, group.length > 1 ? group.length : '', shown.variant ? '✂' : '');
+        if (ownThumb(shown)) wantThumb(b.querySelector('.img'), shown);
         b.title = `${itemName(shown)}\n${shown.name}`;
         b.onclick = () => wear(slot, group[0], () => { activeSlot = slot; ui.zone = zz.id; saveUi(); });
         box.appendChild(b);
@@ -2716,8 +3790,8 @@ function buildItems() {
     const on = group.includes(cur);
     const shown = on ? cur : group[0];
     const where = [hairSource === '*' && slot === 'hair' ? ownerName(shown._owner) : '', shown.variant ? '✂' : ''].filter(Boolean).join(' ');
-    const b = card(itemName(shown), shown.variant ? null : shown.icon, on, group.length > 1 ? group.length : '', where);
-    if (!shown.icon || shown.variant) wantThumb(b.querySelector('.img'), shown);
+    const b = card(itemName(shown), ownThumb(shown) ? null : shown.icon, on, group.length > 1 ? group.length : '', where);
+    if (ownThumb(shown)) wantThumb(b.querySelector('.img'), shown);
     b.title = `${itemName(shown)}\n${shown.name}`;
     b.onclick = () => wear(slot, group[0]);
     box.appendChild(b);
@@ -2753,10 +3827,10 @@ function buildSections() {
     box.appendChild(wornCard(slot));
     const v = variantsEl(slot);
     if (v) box.appendChild(section('coloris', 'Coloris du modèle', v));
-    const c = slotColorsEl(slot);
+    const c = cur?.tee ? null : slotColorsEl(slot);
     if (c) box.appendChild(section('couleur', cur ? 'Couleur de la pièce' : 'Couleur de la pièce de base', c));
     const extra = z.id === 'head' ? ['cheveux', 'Couleur des cheveux', makeHair()]
-      : z.id === 'face' ? ['yeux', 'Couleur des yeux', makeEyes()]
+      : z.id === 'face' ? ['yeux', 'Yeux', makeEyes()]
         : z.id === 'hands' ? ['ongles', 'Vernis à ongles', makeNails()] : null;
     if (extra?.[2]) box.appendChild(section(...extra));
     // skin marks and stickers (marks.js)
@@ -2773,10 +3847,21 @@ function buildSections() {
       }
       box.appendChild(section('marques-' + markZone, markZone === 'face' ? 'Marques et stickers' : 'Pansements',
         marksPanel(markZone, skinHex, () => { updateMarks(); buildSections(); scheduleCommit(); })));
+      // tattoos (tattoos.js): the face ones with the face, the arms with the top and the hands,
+      // the legs with the bottom, the torso and whole-body sets with the top
+      const tz = { face: ['face'], upper: ['arm', 'torso', 'full'], hands: ['arm'], lower: ['leg', 'full'] }[z.id];
+      box.appendChild(section('tatouages-' + z.id, 'Tatouages',
+        tattooPanel(tz, skinHex, () => { updateMarks(); buildSections(); scheduleCommit(); })));
     }
     if (slot === 'piercings' && cur) box.appendChild(section('piercings-portes', 'Piercings portés', piercingPanel(slot)));
     if (slot === 'earrings') { const b = builtinEarringsEl(); if (b) box.appendChild(section('origine', 'Boucles d\'oreilles d\'origine', b)); }
     if (cur?.proc) box.appendChild(section('ajust', 'Ajustement', adjustPanel(slot), false));
+    // custom print T-shirt (tee.js): its editor, open while it is worn
+    if (slot === 'top') {
+      box.appendChild(section(cur?.tee ? 'tee' : 'tee-off', 'T-shirt personnalisé', teePanel({
+        onCut: (model) => wear('top', teeItem(state.char, teeCuts(state.char).find((it) => it.model === model))),
+      }), !!cur?.tee));
+    }
     const vis = visibilityEl(z);
     if (vis) box.appendChild(section('corps', 'Pièces du corps', vis, false));
   }
@@ -2784,6 +3869,12 @@ function buildSections() {
   if (sectionRetry && buildSections.tries < 15) buildSections.timer = setTimeout(buildSections, 400);
 }
 const buildColors = () => buildSections();
+// custom print T-shirt (tee.js)
+teeInit({
+  get renderer() { return renderer; }, get scene() { return scene; },
+  state: () => state, commit: () => scheduleCommit(), dirty: () => markDirty(),
+  skinRef: () => skinTone.ref.value, status: (t, err) => status(t, err),
+});
 
 // the piece worn in the slot: name, lock for Aléatoire / Tenue de base, remove
 function wornCard(slot) {
@@ -2977,7 +4068,10 @@ function overview(box) {
   box.appendChild(section('toutes', 'Toutes les couleurs, pièce par pièce', all, false));
 }
 
-// ---------- rendered thumbnails (items without a shop icon, and the cut hairstyles) ----------
+// ---------- rendered thumbnails (items without a shop icon, the cut hairstyles, hair and hats) ----------
+// The game's icons of hairstyles and hats are tiny and show the default hair under every hat:
+// those are drawn worn on the owner's head instead (renderHeadThumb).
+const ownThumb = (it) => !it.icon || !!it.variant || it._slot === 'hair' || it._slot === 'hat';
 // A small second renderer draws the piece alone, in its bind pose, three-quarter view.
 const thumbCache = new Map(); // glb + textures -> data URL (or a promise of it)
 let thumbRenderer = null;
@@ -3021,10 +4115,132 @@ function ensureThumbRenderer() {
   thumbRenderer.setSize(160, 160);
   thumbRenderer.outputColorSpace = THREE.SRGBColorSpace;
 }
+// a piece drawn in the space of its head bone (-X up, +Z front), turned upright: +Y up, +Z front
+function headSpaceMeshes(gltf, folder, swap, maps, opts = {}) {
+  const out = [];
+  gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    let T = new THREE.Matrix4();
+    if (o.isSkinnedMesh) {
+      const hi = o.skeleton.bones.findIndex((b) => b.name === 'Bip01_Head');
+      if (hi < 0) return;
+      T = o.skeleton.boneInverses[hi].clone().multiply(o.bindMatrix);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', o.geometry.attributes.position.clone().applyMatrix4(T));
+    if (o.geometry.attributes.uv) g.setAttribute('uv', o.geometry.attributes.uv);
+    if (o.geometry.index) g.setIndex(o.geometry.index);
+    o.geometry.groups.forEach((gr) => g.addGroup(gr.start, gr.count, gr.materialIndex));
+    const mats = [].concat(o.material).map((m) => {
+      const orig = m.userData.texture || '';
+      const name = swap[orig.toLowerCase()] || orig;
+      const found = findTexture(name, folder);
+      const p = { side: THREE.DoubleSide, color: found ? 0xffffff : 0xd8d8d8 };
+      if (found) {
+        p.map = loadTexture(found[0]); maps.push(p.map);
+        if (found[1]) { p.alphaMap = loadTexture(found[1]); p.alphaMap.colorSpace = THREE.NoColorSpace; p.alphaTest = 0.5; maps.push(p.alphaMap); }
+      }
+      const mat = new THREE.MeshLambertMaterial(p);
+      mat.userData.hair = tintKey(name) === 'hair';
+      return mat;
+    });
+    g.computeVertexNormals();
+    const mesh = new THREE.Mesh(g, mats.length > 1 ? mats : mats[0]);
+    mesh.userData.thumbPart = opts.part;
+    out.push(mesh);
+  });
+  return out;
+}
+// hairstyles and hats: worn on the owner's head (its face; a hat over the default hair, pressed
+// under it like on the character), three-quarter view from slightly above
+async function renderHeadThumb(item, S) {
+  const owner = manifest.characters.find((c) => c.folder === (item._owner || item.folder)) || state.char;
+  const hd = heads[owner.folder];
+  const swapOf = (it) => {
+    const swap = {}, t = it.textures || [];
+    for (let i = 0; i < 3; i++) if (t[i] && t[i + 3]) swap[t[i + 3].toLowerCase()] = t[i];
+    return swap;
+  };
+  const maps = [];
+  const load = async (it, part) => headSpaceMeshes(await loadGLB(it.glb), it.folder, swapOf(it), maps, { part });
+  const hat = item._slot === 'hat';
+  const pieces = [load(item, 'item')];
+  if (owner.base.fc) pieces.push(load(owner.base.fc, 'face'));
+  // a hat that does not bring its own hair is shown over the default hair
+  if (hat && !item.hides?.includes('ha')) for (const code of ['ha', 'hb']) if (owner.base[code]) pieces.push(load(owner.base[code], 'hair'));
+  const meshes = (await Promise.all(pieces)).flat();
+  if (!meshes.some((m) => m.userData.thumbPart === 'item')) return renderPlainThumb(item, S);
+  if (hat && hd?.skull) {
+    const { Hs, c } = skullCentre(hd);
+    const rel = (m) => { const a = m.geometry.attributes.position.array.slice(); for (let i = 0; i < a.length; i += 3) { a[i] -= c.x; a[i + 1] -= c.y; a[i + 2] -= c.z; } return a; };
+    const H = hatShell(meshes.filter((m) => m.userData.thumbPart === 'item').map((m) => ({
+      P: rel(m), tris: shellTris(m.geometry, m.material, (x) => x.userData.hair) })));
+    const hair = meshes.filter((m) => m.userData.thumbPart === 'hair');
+    if (H.some(Number.isFinite) && hair.length) {
+      const sets = hair.map(rel);
+      squeezeHair(H, sets, Hs).forEach((s, k) => {
+        if (!s) return;
+        const a = hair[k].geometry.attributes.position.array, P = sets[k];
+        for (let v = 0; v < s.length; v++) for (let i = 0; i < 3; i++) a[v * 3 + i] = P[v * 3 + i] * s[v] + c.getComponent(i);
+        hair[k].geometry.attributes.position.needsUpdate = true;
+      });
+    }
+  }
+  const sc = new THREE.Scene();
+  sc.add(new THREE.HemisphereLight(0xffffff, 0x8a90a0, 2.2));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+  sun.position.set(2, 3, 4);
+  sc.add(sun);
+  const group = new THREE.Group();
+  group.rotation.z = -Math.PI / 2; // head space -X (up) to +Y
+  meshes.forEach((m) => group.add(m));
+  sc.add(group);
+  const t0 = performance.now();
+  while (maps.some((m) => !m.image?.width) && performance.now() - t0 < 4000) await new Promise((r) => setTimeout(r, 50));
+  sc.updateMatrixWorld(true);
+  // framed on the piece and the face, head and shoulders at most (long hair is cut at the
+  // chest: the head stays big enough to read)
+  const box = new THREE.Box3();
+  // a hat: on the hat and the top of the head (crown to the eyes), so a small one stays readable
+  // (only the vertices that triangles use: a stripped hat keeps those of the hair it lost)
+  const fit = (m) => {
+    const pos = m.geometry.attributes.position, idx = m.geometry.index, v = new THREE.Vector3();
+    const n = idx ? idx.count : pos.count;
+    for (let i = 0; i < n; i++) box.expandByPoint(v.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(m.matrixWorld));
+  };
+  for (const m of meshes) if (m.userData.thumbPart === 'item' || (!hat || !hd?.skull) && m.userData.thumbPart === 'face') fit(m);
+  if (hat && hd?.skull) {
+    const eye = hd.eye ?? hd.skull.crown + 0.6 * (hd.chin - hd.skull.crown);
+    box.expandByPoint(new THREE.Vector3(-hd.skull.half, -eye, hd.front)).expandByPoint(new THREE.Vector3(hd.skull.half, -hd.skull.crown, hd.skull.back));
+  }
+  if (hd?.skull) {
+    const Hs = hd.chin - hd.skull.crown;
+    box.min.y = Math.max(box.min.y, -(hd.chin + 0.7 * Hs));
+    box.min.x = Math.max(box.min.x, -1.1 * Hs); box.max.x = Math.min(box.max.x, 1.1 * Hs);
+  }
+  const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
+  const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 1000);
+  const r = Math.max(size.x, size.y, size.z) * 0.68;
+  const dist = r / Math.tan(THREE.MathUtils.degToRad(15));
+  cam.position.copy(center).add(new THREE.Vector3(0.55, 0.3, 1).normalize().multiplyScalar(dist));
+  cam.lookAt(center);
+  cam.near = dist / 50; cam.far = dist * 10; cam.updateProjectionMatrix();
+  thumbRenderer.render(sc, cam);
+  const u = thumbRenderer.domElement.toDataURL('image/png');
+  meshes.forEach((m) => { m.geometry.dispose(); [].concat(m.material).forEach((x) => x.dispose()); });
+  return u;
+}
 async function renderThumb(item) {
   const S = 160;
   ensureThumbRenderer();
   if (item.proc) return renderProcThumb(item, S);
+  if (item._slot === 'hair' || item._slot === 'hat') {
+    try { return await renderHeadThumb(item, S); } catch (e) { console.warn('aperçu porté impossible', item.glb, e); }
+  }
+  return renderPlainThumb(item, S);
+}
+async function renderPlainThumb(item, S) {
   const gltf = await loadGLB(item.glb);
   const swap = {};
   const t = item.textures || [];
@@ -3077,25 +4293,40 @@ function renderProcThumb(item, S) {
   const sun = new THREE.DirectionalLight(0xffffff, 1.4);
   sun.position.set(2, 3, 4);
   sc.add(sun);
-  const fit = item.proc.kind === 'glasses' ? { headW: 1.05, earZ: -0.9 } : { surface: (s) => -0.35 * s * s, hairHex: '#8a5a3a' };
+  // ears: shown on a low poly cap of hair (a ball of radius R, top at y = 0), fitted to it
+  const R = 1.15, ears = item.proc.kind === 'ears';
+  const cap = (x, z = 0) => { const q = R * R - x * x - z * z; return q > 0 ? Math.sqrt(q) - R : -Infinity; };
+  const fit = item.proc.kind === 'glasses' ? { headW: 1.05, ear: [1.0, 0.1, -0.9] }
+    : ears ? { surface: (s) => cap(s), height: cap, side: (y) => Math.sqrt(Math.max(0, R * R - (y + R) ** 2)), hairHex: '#8a6450' }
+    : { surface: (s) => -0.35 * s * s, hairHex: '#8a5a3a' };
   const mat = (spec) => new THREE.MeshLambertMaterial({ color: spec.hex, side: THREE.DoubleSide, vertexColors: !!spec.vertexColors, map: spec.tex ? jewelTexture(spec.tex) : null,
     ...(spec.opacity < 1 ? { transparent: true, opacity: Math.max(spec.opacity, 0.3), depthWrite: false } : {}) });
   const { group } = buildProc(item.proc, fit, mat);
   sc.add(group);
+  let head = null;
+  if (ears) {
+    head = new THREE.Mesh(new THREE.SphereGeometry(R, 12, 6, 0, Math.PI * 2, 0, Math.PI * (EARS[item.proc.type]?.bend ? 0.62 : 0.42)), new THREE.MeshLambertMaterial({ color: '#8a6450', map: jewelTexture('ear-fur'), side: THREE.DoubleSide }));
+    head.position.y = -R;
+    sc.add(head);
+  }
   sc.updateMatrixWorld(true);
   const box = new THREE.Box3();
+  if (ears) box.expandByPoint(new THREE.Vector3(0, -0.25, 0));
   // glasses: frame on the lenses (the temples run far back)
-  group.traverse((o) => { if (o.isMesh && (item.proc.kind !== 'glasses' || o.geometry.type !== 'TubeGeometry')) box.expandByObject(o); });
+  group.traverse((o) => { if (o.isMesh && (item.proc.kind !== 'glasses' || !o.userData.temple)) box.expandByObject(o); });
   const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
   const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 100);
   const r = Math.max(size.x, size.y) * 0.62;
   const dist = r / Math.tan(THREE.MathUtils.degToRad(15));
-  const dir = { piercings: new THREE.Vector3(0.2, 0.15, 1), glasses: new THREE.Vector3(0.25, 0.12, 1), earrings: new THREE.Vector3(0.5, 0.05, 1), bracelet: new THREE.Vector3(0.3, 0.75, 1) }[item.proc.kind] || new THREE.Vector3(0.35, 0.15, 1);
+  const dir = { ears: new THREE.Vector3(0.22, 0.3, 1), piercings: new THREE.Vector3(0.2, 0.15, 1), glasses: new THREE.Vector3(0.25, 0.12, 1), earrings: new THREE.Vector3(0.5, 0.05, 1), bracelet: new THREE.Vector3(0.3, 0.75, 1) }[item.proc.kind] || new THREE.Vector3(0.35, 0.15, 1);
+  // hanging ears face the sides: seen more from the side
+  if (ears && EARS[item.proc.type]?.bend) dir.set(0.55, 0.2, 1);
   cam.position.copy(center).add(dir.normalize().multiplyScalar(dist));
   cam.lookAt(center);
   thumbRenderer.render(sc, cam);
   const u = thumbRenderer.domElement.toDataURL('image/png');
   group.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); [].concat(o.material).forEach((m) => m.dispose()); } });
+  if (head) { head.geometry.dispose(); head.material.dispose(); }
   return u;
 }
 
@@ -3116,7 +4347,7 @@ function variantsEl(slot) {
     // procedural colourways: drawn right away (a few ms each)
     if (it.proc && typeof thumbCache.get(key) !== 'string') { ensureThumbRenderer(); thumbCache.set(key, renderProcThumb(it, 160)); }
     const u = thumbCache.get(key);
-    if (it.icon && !it.variant) b.style.backgroundImage = bgImg(it.icon);
+    if (!ownThumb(it)) b.style.backgroundImage = bgImg(it.icon);
     else if (typeof u === 'string') b.style.backgroundImage = `url("${u}")`;
     else b.textContent = k + 1;
     b.classList.toggle('on', it === cur);
@@ -3140,13 +4371,34 @@ function adjustPanel(slot) {
     sel.onchange = () => { a.side = sel.value; equip(slot, state.equipped[slot].item, false).then(buildSections).catch(fail); };
     panel.appendChild(row);
   }
-  for (const [k, label, min, max, def] of adjustFor(slot)) {
+  // ears: rebuilt at most once a frame while a slider moves
+  let pending = false;
+  const rebuild = () => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => { pending = false; const e = state.equipped[slot]; if (e) equip(slot, e.item, false).catch(fail); });
+  };
+  if (state.equipped[slot]?.item.proc?.kind === 'ears') {
+    const row = document.createElement('label');
+    row.innerHTML = '<span>Base</span><select><option value="hair">Suit les cheveux</option><option value="flat">À plat</option></select>';
+    const sel = row.querySelector('select');
+    sel.value = a.flat ? 'flat' : 'hair';
+    sel.onchange = () => { a.flat = sel.value === 'flat'; rebuild(); };
+    panel.appendChild(row);
+    const side = document.createElement('label');
+    side.innerHTML = '<span>Oreilles</span><select><option value="both">Les deux</option><option value="R">Droite seule</option><option value="L">Gauche seule</option></select>';
+    const ss = side.querySelector('select');
+    ss.value = a.only || 'both';
+    ss.onchange = () => { a.only = ss.value === 'both' ? undefined : ss.value; rebuild(); };
+    panel.appendChild(side);
+  }
+  for (const [k, label, min, max, def, rebuilds] of adjustFor(slot)) {
     const row = document.createElement('label');
     row.innerHTML = `<span>${label}</span><input type="range" min="${min}" max="${max}" step="0.01">`;
     const r = row.querySelector('input');
     r.value = a[k] ?? def;
     r.title = 'Double-clic : valeur par défaut';
-    r.oninput = () => { a[k] = +r.value; applyAdjust(slot); };
+    r.oninput = () => { a[k] = +r.value; if (rebuilds) rebuild(); else applyAdjust(slot); };
     r.ondblclick = () => { r.value = def; r.oninput(); };
     panel.appendChild(row);
   }
@@ -3157,7 +4409,8 @@ function adjustPanel(slot) {
   reset.onclick = () => {
     const { side, spots } = state.adjust[slot] || {};
     state.adjust[slot] = JSON.parse(JSON.stringify({ side, spots }));
-    applyAdjust(slot); buildSections();
+    if (state.equipped[slot]?.item.proc?.kind === 'ears') equip(slot, state.equipped[slot].item, false).then(buildSections).catch(fail);
+    else { applyAdjust(slot); buildSections(); }
   };
   panel.appendChild(reset);
   return panel;
@@ -3544,6 +4797,80 @@ function makeEyes() {
     buildSections();
   };
   box.appendChild(l);
+  box.appendChild(irisStylePanel());
+  return box;
+}
+
+// iris style from a saved look ({ style, pupil, glints, accent } or nothing = the game iris)
+function setIris(v) {
+  irisStyle.style = IRIS_STYLES.some(([id]) => id === v?.style) ? v.style : null;
+  irisStyle.pupil = +v?.pupil || 1;
+  irisStyle.glints = v?.glints ?? true;
+  irisStyle.accentHex = v?.accent || null;
+  updateIrisArt();
+}
+// colours of the light bottom of a styled iris (two-tone y2k gradients)
+const IRIS_ACCENTS = [
+  ['Blanc', '#ffffff'], ['Or', '#ffd84a'], ['Pêche', '#ffb38a'], ['Rose', '#ff8fd0'], ['Lilas', '#c9a6ff'],
+  ['Cyan', '#6ff0ff'], ['Menthe', '#8dffc4'], ['Citron', '#eaff6a'], ['Corail', '#ff6f6f'], ['Bleu glace', '#bfe3ff'],
+  ['Argent', '#d7dde4'], ['Violet', '#8a5cff'], ['Turquoise', '#20d6c4'],
+];
+// iris style: the game iris or a drawn one (irises.js), its pupil, glints and gradient
+function irisStylePanel() {
+  const box = document.createElement('div');
+  box.className = 'makeup';
+  measureIrisBase();
+  const head = document.createElement('div');
+  head.className = 'sub';
+  head.textContent = 'Style d\'iris';
+  box.appendChild(head);
+  const a = eyeTint.sides[0];
+  const baseHex = a.amount.value > 0 ? a.hex : irisStyle.baseHex;
+  const chips = document.createElement('div');
+  chips.className = 'chips marks';
+  for (const [id, label] of [[null, 'Origine'], ...IRIS_STYLES]) {
+    const b = document.createElement('button');
+    const on = irisStyle.style === id;
+    b.className = 'chip' + (on ? ' on' : '');
+    b.setAttribute('aria-pressed', on);
+    b.innerHTML = `<span class="thumb"${id ? ` style="background-image:url(${irisThumb(id, baseHex, irisStyle.accentHex)})"` : ''}></span><span class="lbl"><b></b></span>`;
+    b.querySelector('b').textContent = label;
+    b.onclick = () => { irisStyle.style = id; updateIrisArt(); buildSections(); scheduleCommit(); };
+    chips.appendChild(b);
+  }
+  box.appendChild(chips);
+  if (!irisStyle.style) return box;
+  const adj = document.createElement('div');
+  adj.className = 'adjust';
+  const row = document.createElement('label');
+  row.className = 'adjust-row';
+  row.innerHTML = '<span>Pupille</span><input type="range" min="0.5" max="1.6" step="0.05"><output></output>';
+  const r = row.querySelector('input'), o = row.querySelector('output');
+  r.value = irisStyle.pupil;
+  o.textContent = Math.round(irisStyle.pupil * 100) + ' %';
+  r.setAttribute('aria-label', 'Taille de la pupille');
+  r.title = 'Double-clic : 100 %';
+  r.oninput = () => { irisStyle.pupil = +r.value; o.textContent = Math.round(irisStyle.pupil * 100) + ' %'; updateIrisArt(); scheduleCommit(); };
+  r.ondblclick = () => { r.value = 1; r.oninput(); };
+  adj.appendChild(row);
+  box.appendChild(adj);
+  const sw = document.createElement('label');
+  sw.className = 'switch';
+  sw.innerHTML = '<input type="checkbox"><span></span>Reflets (étoiles et éclats)';
+  const cb = sw.querySelector('input');
+  cb.checked = irisStyle.glints;
+  cb.onchange = () => { irisStyle.glints = cb.checked; updateIrisArt(); buildSections(); scheduleCommit(); };
+  box.appendChild(sw);
+  const g = document.createElement('div');
+  g.className = 'sub';
+  g.textContent = 'Dégradé (bas de l\'iris)';
+  box.appendChild(g);
+  box.appendChild(swatchRow(IRIS_ACCENTS, irisStyle.accentHex, (hex) => {
+    irisStyle.accentHex = hex || null;
+    updateIrisArt();
+    buildSections();
+    scheduleCommit();
+  }, '#ffd84a', 'Automatique (couleur des yeux éclaircie)'));
   return box;
 }
 
@@ -3634,6 +4961,7 @@ function setSkin(hex) {
 function resetColors() {
   tints.forEach((t) => { t.amount.value = 0; });
   eyeTint.sides.forEach((t) => { t.amount.value = 0; });
+  setIris(null);
   skinTone.amount.value = 0; skinTone.hex = null;
   polish.amount.value = 0; polish.hex = null;
   buildSections();
@@ -3645,10 +4973,11 @@ function rebuildMaterials() {
   const all = [...Object.values(state.base), ...Object.values(state.equipped)];
   all.forEach((e) => e.meshes.forEach((m) => {
     const mats = Array.isArray(m.material) ? m.material : [m.material];
-    const next = mats.map((x) => (x.userData.procSpec ? procMaterial(x.userData.procSpec) : makeMaterial(x.userData.texName, e.item.folder, x.userData.match)));
+    const next = mats.map((x) => (x.userData.procSpec ? procMaterial(x.userData.procSpec) : makeMaterial(x.userData.texName, e.item.folder, x.userData.match, x.userData.ownerSkin)));
     mats.forEach((x) => x.dispose());
     m.material = next.length > 1 ? next : next[0];
   }));
+  teeRefresh();
 }
 
 function capture() {
@@ -3669,6 +4998,110 @@ function capture() {
   status('Capture enregistrée');
 }
 
+// ---------- video export ----------
+// The chosen clip is rendered from its first frame to its last (speed slider applied), outside
+// the live loop: each frame is posed exactly, whatever the GPU speed. The frames are copied to an
+// even-sized canvas whose stream feeds a MediaRecorder at the video rate, so the file plays at the
+// right speed. MP4 (H.264) when the browser can encode it, WebM otherwise.
+const VIDEO_FPS = 30;
+let recording = null; // { cancel } while a video is being made
+function videoType() {
+  if (typeof MediaRecorder === 'undefined') return null;
+  return ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
+    .find((t) => MediaRecorder.isTypeSupported(t)) || null;
+}
+async function exportVideo() {
+  if (recording) { recording.cancel = true; return; }
+  if (!state?.action) { status('Choisis une animation avant d\'exporter la vidéo', true); return; }
+  const type = videoType();
+  if (!type) { status('Enregistrement vidéo non pris en charge par ce navigateur', true); return; }
+  const clip = state.action.baseClip || state.action.getClip();
+  const speed = +$('speed').value || 1;
+  const dur = clip.duration;
+  const frames = Math.max(1, Math.ceil(dur / speed * VIDEO_FPS - 1e-6)) + 1; // frame 0 .. last frame
+  const rec = recording = { cancel: false };
+  const lock = ['anim', 'play', 'scrub', 'speed', 'loop', 'char'];
+  lock.forEach((id) => { $(id).disabled = true; });
+  $('video').classList.add('rec');
+  $('video').title = 'Arrêter l\'export vidéo (Échap)';
+  const pane0 = pane;
+  renderer.setAnimationLoop(null);
+  // no panel offset in the video, no helpers of the World tab
+  camera.clearViewOffset();
+  camera.updateProjectionMatrix();
+  pane = null;
+  const src = renderer.domElement;
+  const out = document.createElement('canvas');
+  out.width = src.width & ~1; out.height = src.height & ~1;
+  const g = out.getContext('2d');
+  const stream = out.captureStream(0);
+  const track = stream.getVideoTracks()[0];
+  const chunks = [];
+  const mr = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: Math.round(out.width * out.height * VIDEO_FPS * 0.25) });
+  mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  const stopped = new Promise((r) => { mr.onstop = r; });
+  // the clip alone, held still: each frame sets its time
+  state.mixer.stopAllAction();
+  const a = state.mixer.clipAction(clip);
+  a.reset();
+  a.setLoop(THREE.LoopOnce, 1);
+  a.clampWhenFinished = true;
+  a.timeScale = 1;
+  a.play();
+  a.paused = true;
+  state.action = a;
+  const wait = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
+  try {
+    mr.start();
+    const t0 = performance.now();
+    for (let i = 0; i < frames && !rec.cancel; i++) {
+      const vnow = t0 + i * 1000 / VIDEO_FPS;
+      bodyRestore(state.rig);
+      a.time = Math.min(i * speed / VIDEO_FPS, dur);
+      state.mixer.update(0);
+      ownerHairPose();
+      bodyStretch(state.rig);
+      world.update(1 / VIDEO_FPS);
+      blinkTick(vnow);
+      controls.update();
+      renderer.shadowMap.needsUpdate = true;
+      renderFrame();
+      g.clearRect(0, 0, out.width, out.height);
+      g.drawImage(src, 0, 0, out.width, out.height, 0, 0, out.width, out.height);
+      track.requestFrame();
+      $('scrub').value = a.time / (dur || 1);
+      $('time').textContent = a.time.toFixed(1) + ' s';
+      if (i % 5 === 0) status(`Vidéo : image ${i + 1} / ${frames}`, false, { label: 'Arrêter', fn: () => { rec.cancel = true; } });
+      await wait(t0 + (i + 1) * 1000 / VIDEO_FPS - performance.now()); // the last frame lasts one frame too
+    }
+    mr.stop();
+    await stopped;
+    track.stop();
+    if (rec.cancel) { status('Export vidéo arrêté'); return; }
+    const blob = new Blob(chunks, { type: type.split(';')[0] });
+    const ext = type.startsWith('video/mp4') ? 'mp4' : 'webm';
+    const link = document.createElement('a');
+    link.download = `pangya_${state.char.folder}_${clip.name}_${Date.now()}.${ext}`;
+    link.href = URL.createObjectURL(blob);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    status(`Vidéo enregistrée : ${frames} images, ${out.width}×${out.height}, ${ext.toUpperCase()} (${(blob.size / 1048576).toFixed(1)} Mo)`);
+  } catch (e) {
+    if (mr.state !== 'inactive') mr.stop();
+    fail(e);
+  } finally {
+    recording = null;
+    pane = pane0;
+    lock.forEach((id) => { $(id).disabled = false; });
+    $('video').classList.remove('rec');
+    $('video').title = 'Exporter l\'animation en vidéo (de la première à la dernière image)';
+    resize();
+    playClip(+$('anim').value); // back to the live animation
+    clock.getDelta();
+    renderer.setAnimationLoop((now) => { lastRaf = performance.now(); step(now); });
+  }
+}
+
 function setPhoto(on) {
   document.body.classList.toggle('photo', on);
   requestAnimationFrame(resize);
@@ -3677,7 +5110,8 @@ function setPhoto(on) {
 $('char').onchange = () => {
   document.querySelectorAll('#chars button').forEach((b, i) => b.classList.toggle('on', i === +$('char').value));
   hairSource = null;
-  loadCharacter(manifest.characters[+$('char').value]).catch(fail);
+  const tee = !!state?.equipped.top?.item.tee; // the custom shirt follows to the next character
+  loadCharacter(manifest.characters[+$('char').value]).then(() => { if (tee) return equip('top', teeItem(state.char)).then(buildSlots); }).catch(fail);
 };
 // ---------- saved looks (localStorage) ----------
 const LOOKS_KEY = 'pangya-closet.looks';
@@ -3710,17 +5144,49 @@ function snapshotState() {
     adjust: JSON.parse(JSON.stringify(state.adjust)),
     tints: [...tints].filter(([, t]) => t.amount.value > 0).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, t]) => [k, t.hex, t.amount.value]),
     eyes: { linked: eyeTint.linked, sides: eyeTint.sides.map((t) => [t.hex, t.amount.value]) },
+    iris: irisStyle.style ? { style: irisStyle.style, pupil: irisStyle.pupil, glints: irisStyle.glints, accent: irisStyle.accentHex } : undefined,
     skin: skinTone.amount.value > 0 ? skinTone.hex : null,
     polish: polish.amount.value > 0 ? polish.hex : null,
-    marks: { on: [...marks.on].sort(), band: marks.band },
+    marks: { on: [...marks.on].sort(), band: marks.band, tat: { ...marks.tat }, ink: marks.ink },
     makeup: makeup.eyes || makeup.lips || makeup.blush ? JSON.parse(JSON.stringify(makeup)) : undefined,
     body: bodyIsDefault() ? undefined : { ...body },
+    tee: teeSnapshot(),
   };
 }
 function snapshotLook(name) {
-  return { name, date: Date.now(), thumb: lookThumb(), ...snapshotState() };
+  return { name, date: Date.now(), thumb: lookThumb(), ...snapshotState(), scene: snapshotScene() };
+}
+// Ambiance (light, effects, rendering), décor, World scene and VTuber settings: kept with a saved
+// look only, not in the undo steps nor in the looks of the World actors
+function snapshotScene() {
+  return {
+    light: world.lightData(),
+    fx: Object.fromEntries(Object.entries(fxState).map(([k, f]) => [k, { ...f }])),
+    style: $('style').value,
+    bg: $('bg').value,
+    shadow: $('shadow').checked,
+    world: world.sceneData(),
+    vtuber: window.__viewer.vtuber?.get(),
+  };
+}
+async function restoreScene(s) {
+  if (!s) return; // looks saved before these settings: the scene stays as it is
+  if (s.style && s.style !== $('style').value) pickOption('style', s.style);
+  if (s.bg) { pickOption('bg', s.bg); }
+  if (typeof s.shadow === 'boolean') { $('shadow').checked = s.shadow; applyBackground(); }
+  if (s.fx) {
+    for (const [k, f] of Object.entries(fxState)) Object.assign(f, { on: false }, s.fx[k]);
+    applyFx();
+    buildFx();
+  }
+  world.setLight(s.light);
+  if (s.vtuber) window.__viewer.vtuber?.set(s.vtuber);
+  if (s.world) await world.loadScene(s.world);
+  markDirty();
 }
 const findItem = (ref) => {
+  const tee = teeFind(manifest.characters, ref);
+  if (tee) return tee;
   const c = manifest.characters.find((x) => x.folder === ref.owner);
   const all = Object.values(c?.slots || {}).flat();
   return all.find((it) => it.model === ref.model && it.id === ref.id && it.glb === ref.glb)
@@ -3738,6 +5204,8 @@ async function restoreState(look) {
   state.adjust = JSON.parse(JSON.stringify(look.adjust || {}));
   const want = {};
   for (const [slot, ref] of Object.entries(look.items || {})) { const it = findItem(ref); if (it) want[slot] = it; }
+  // looks saved before hair accessories were listed with the hats (tools/hat_split.py)
+  if (want.hair?._slot === 'hat') { if (!want.hat) want.hat = want.hair; delete want.hair; }
   // game pieces first: the glasses and ears are fitted on the hair and face of the look
   const game = SLOT_ORDER.filter((s) => !PROC_SLOTS.includes(s) && state.equipped[s]?.item !== want[s]);
   await Promise.all(game.map((s) => equip(s, want[s] || null, false)));
@@ -3753,12 +5221,16 @@ async function restoreState(look) {
     eyeTint.linked = look.eyes.linked;
     look.eyes.sides.forEach(([hex, amount], k) => { const t = eyeTint.sides[k]; t.hex = hex; t.color.value.set(hex); t.amount.value = amount; });
   }
+  setIris(look.iris);
   setSkin(look.skin || null);
   polish.hex = look.polish || null; polish.amount.value = look.polish ? 1 : 0;
   if (look.polish) hexToVec(polish.color.value, look.polish);
   marks.on = [...(look.marks?.on || [])];
   marks.band = look.marks?.band || marks.band;
+  marks.tat = { ...(look.marks?.tat || {}) };
+  marks.ink = look.marks?.ink || marks.ink;
   Object.assign(makeup, { eyes: null, lips: null, blush: null, adj: {} }, JSON.parse(JSON.stringify(look.makeup || {})));
+  await teeRestore(look.tee);
   // only the sliders that still exist (older looks also carry `pecs`)
   for (const k of Object.keys(BODY_ZERO)) body[k] = +look.body?.[k] || 0;
   if (state.rig?.noBust) body.bust = 0;
@@ -3769,7 +5241,9 @@ async function restoreState(look) {
   return true;
 }
 async function applyLook(look) {
-  if (await restoreState(look)) status(`Look « ${look.name} »`, false, UNDO_ACTION);
+  if (!(await restoreState(look))) return;
+  await restoreScene(look.scene);
+  status(`Look « ${look.name} »`, false, UNDO_ACTION);
 }
 
 // ---------- undo / redo ----------
@@ -3889,6 +5363,7 @@ $('shadow').onchange = applyBackground;
 $('light').onchange = () => world.setPreset($('light').value);
 $('view').onchange = () => setView($('view').value);
 $('shot').onclick = capture;
+$('video').onclick = exportVideo;
 
 // ---------- 3D export (export.js) ----------
 // The export poses the bones itself (bind pose, or a frame of the clip) and gives the
@@ -3939,6 +5414,7 @@ async function exportCtx() {
         blink.eye = -1;
         blinkShow(eye); // redraws the canvas and flags the face textures
         if (mouth) f.ctx.drawImage(f.mouths[mouth - 1], 0, 0);
+        faceMotion(eye, mouth); // the makeup follows the lids and the lips
       },
     };
   }
@@ -4034,6 +5510,7 @@ function randomColors() {
   const eyeHex = pick(EYE_PRESETS)[1];
   eyeTint.linked = !chance(0.1);
   eyeTint.sides.forEach((t, i) => setTint(t, i && !eyeTint.linked ? pick(EYE_PRESETS)[1] : eyeHex));
+  setIris(chance(0.35) ? { style: pick(IRIS_STYLES)[0], pupil: 0.8 + Math.round(Math.random() * 8) / 20, glints: true, accent: chance(0.5) ? pick(IRIS_ACCENTS)[1] : null } : null);
   skinTone.hex = chance(0.7) ? pick(SKIN_PRESETS)[1] : null;
   if (skinTone.hex) hexToVec(skinTone.target.value, skinTone.hex);
   skinTone.amount.value = skinTone.hex ? 1 : 0;
@@ -4184,13 +5661,14 @@ document.querySelector('.rail').addEventListener('keydown', (e) => {
 });
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (!$('export').hidden) toggleExport(false);
+    if (recording) recording.cancel = true;
+    else if (!$('export').hidden) toggleExport(false);
     else if (!$('help').hidden) toggleHelp(false); else setPhoto(false);
     return;
   }
   const t = e.target;
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) && t.type !== 'range' && t.type !== 'checkbox') return;
-  if (!state) return;
+  if (!state || recording) return;
   const k = e.key, mod = e.ctrlKey || e.metaKey;
   if (mod && !e.altKey && (k === 'z' || k === 'Z')) { e.preventDefault(); travel(e.shiftKey ? 1 : -1); return; }
   if (mod && !e.altKey && (k === 'y' || k === 'Y')) { e.preventDefault(); travel(1); return; }
@@ -4238,12 +5716,36 @@ async function start() {
   // generated hairstyles (tools/gen_hair.py) bring their own painted texture
   if (Array.isArray(combos)) for (const it of combos) if (it.texture_url) manifest.textures[`${it.folder}/${it.texture.toLowerCase()}`] = [it.texture_url, null];
   Object.assign(manifest.textures, clothes.textures || {});
+  // hats and hair accessories without the copy of the default hair they carry (tools/hat_split.py):
+  // worn over any hairstyle; the hair-slot ones left with no hair are listed with the hats
+  const split = await json('../data/hair/hat_split.json');
+  for (const c of manifest.characters) {
+    const sp = split[c.folder] || {};
+    const moved = new Set();
+    for (const slot of ['hat', 'hair']) {
+      for (const it of c.slots[slot] || []) {
+        const e = sp[it.model.toLowerCase()];
+        if (!e) continue;
+        if (e.glb) { it.glb = e.glb; it.stripped = true; }
+        it.hides = e.hides;
+        if (slot === 'hair' && e.acc) { it.replaces = null; it.fromHair = true; moved.add(it.model.toLowerCase()); }
+      }
+    }
+    if (moved.size) {
+      (c.slots.hat ||= []).push(...c.slots.hair.filter((it) => moved.has(it.model.toLowerCase())));
+      c.slots.hair = c.slots.hair.filter((it) => !moved.has(it.model.toLowerCase()));
+    }
+    // no shorter cuts of what is no longer a hairstyle
+    if (cuts[c.folder]) cuts[c.folder] = cuts[c.folder].filter((v) => !moved.has(v.model.split('~')[0].toLowerCase()));
+  }
   for (const c of manifest.characters) {
     if (cuts[c.folder]?.length) (c.slots.hair ||= []).push(...cuts[c.folder]);
     for (const [slot, list] of Object.entries(clothes.items?.[c.folder] || {})) (c.slots[slot] ||= []).push(...list);
     for (const slot of PROC_SLOTS) c.slots[slot] = procItems(slot);
-    for (const list of Object.values(c.slots)) for (const it of list) it._owner = c.folder;
-    if (Array.isArray(combos)) (c.slots.hair ||= []).push(...combos.map(({ owner, over, texture_url, ...it }) => ({ ...it, _owner: owner, combo: true, replaces: over ? undefined : 'ha', hides: over ? [] : ['hb'] })));
+    for (const [slot, list] of Object.entries(c.slots)) for (const it of list) { it._owner = c.folder; it._slot = slot; }
+    // custom print T-shirt (tee.js), on the character's base top
+    { const t = teeItem(c); if (t) (c.slots.top ||= []).unshift(t); }
+    if (Array.isArray(combos)) (c.slots.hair ||= []).push(...combos.map(({ owner, over, texture_url, ...it }) => ({ ...it, _owner: owner, _slot: 'hair', combo: true, replaces: over ? undefined : 'ha', hides: over ? [] : ['hb'] })));
   }
   manifest.characters.forEach((c, i) => {
     $('char').add(new Option(shortName(c), i));
@@ -4299,7 +5801,15 @@ function applyPerf(name, fromUi = true) {
 // tools/face_frames.py): the face texture shows a canvas, redrawn with the eyes half closed, closed,
 // then open again, every few seconds. The iris mask is redrawn with it, so an eye recolour stays
 // under the lid. Characters without known eyes (Azer, other face textures): no blink.
-const blink = { frames: null, eye: 0, seq: [], next: 0, t: 0, off: false, cache: new Map(), worker: null, jobs: new Map(), id: 0 };
+const blink = { frames: null, eye: 0, mouth: 0, shownMouth: 0, seq: [], next: 0, t: 0, off: false, cache: new Map(), worker: null, jobs: new Map(), id: 0 };
+// talking mouth (VTuber mode): 0 closed .. 3 wide, kept through the blinks
+function setMouth(mouth) {
+  blink.mouth = mouth;
+  if (blink.frames) blinkShow(Math.max(0, blink.eye), mouth);
+}
+Object.assign(window.__viewer, { setMouth });
+// the VTuber mode panel (Ambiance tab): microphone or audio file -> mouth
+import('./vtuber.js?v=4').then((m) => m.initVtuber(window.__viewer)).catch((e) => console.warn('mode VTuber :', e));
 const BLINK = [1, 2, 3, 3, 2, 1, 0]; // frames of one blink, 40 ms each
 
 function faceFrames(folder, tex) {
@@ -4311,11 +5821,11 @@ function faceFrames(folder, tex) {
       const bytes = await fetch(url(found[0])).then((r) => (r.ok ? r.arrayBuffer() : null));
       if (!bytes) return null;
       if (!blink.worker) {
-        blink.worker = new Worker(new URL('./faces.js?v=3', import.meta.url));
+        blink.worker = new Worker(new URL('./faces.js?v=4', import.meta.url));
         blink.worker.onmessage = (e) => { const j = blink.jobs.get(e.data.id); blink.jobs.delete(e.data.id); j?.(e.data); };
       }
       const id = ++blink.id;
-      const r = await new Promise((res) => { blink.jobs.set(id, res); blink.worker.postMessage({ id, folder, bytes }, [bytes]); });
+      const r = await new Promise((res) => { blink.jobs.set(id, res); blink.worker.postMessage({ id, folder, bytes, eyes: IRIS_SHAPES[folder] }, [bytes]); });
       if (r.error) { console.warn('clignement :', r.error); return null; }
       if (!r.result) return null;
       const { info, base, eyes, mouths } = r.result;
@@ -4353,15 +5863,21 @@ async function blinkLoad(folder) {
   blink.frames = { info, tex: info.tex.toLowerCase(), base, eyes, mouths, lids, canvas, ctx: canvas.getContext('2d'), iris: new Map() };
   blink.eye = -1;
   blinkShow(0);
+  updateIrisArt(); // the game iris colour, measured on the face without lids
 }
 
-// draws the eyes at a closure (0 open .. 3 closed) and points the face materials at the canvas
-function blinkShow(eye) {
+// draws the eyes at a closure (0 open .. 3 closed) and the mouth at an opening (0 closed .. 3 wide,
+// set by the VTuber mode, vtuber.js) and points the face materials at the canvas
+function blinkShow(eye, mouth = blink.mouth) {
   const f = blink.frames;
-  if (!f || eye === blink.eye) return;
+  mouth = Math.min(mouth || 0, f?.mouths?.length || 0);
+  if (!f || (eye === blink.eye && mouth === blink.shownMouth)) return;
   blink.eye = eye;
+  blink.shownMouth = mouth;
   f.ctx.drawImage(f.base, 0, 0);
   if (eye) f.ctx.drawImage(f.eyes[eye - 1], 0, 0);
+  if (mouth) f.ctx.drawImage(f.mouths[mouth - 1], 0, 0);
+  faceMotion(eye, mouth); // the eyeshadow follows the lid, the lipstick the lips
   // the materials are looked up again each time: a render style change rebuilds them
   state.root.traverse((o) => {
     if (!o.isMesh) return;
@@ -4407,8 +5923,10 @@ function blinkTick(now) {
 
 // one frame: animation, screen (skipped while hidden) and Spout output
 function step(now, screen = true) {
+  if (recording) return; // exportVideo draws the frames itself
   const dt = Math.min(clock.getDelta(), 0.25);
   if (state?.mixer) { crossfadeLoop(); bodyRestore(state.rig); state.mixer.update(dt); ownerHairPose(); bodyStretch(state.rig); }
+  window.__viewer.afterAnim?.(dt); // webcam body tracking (bodytrack.js), over the animation
   world.update(dt);
   blinkTick(now);
   // timeline and clock: 10 times a second is enough (each DOM write costs a style/paint pass)

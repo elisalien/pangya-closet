@@ -91,9 +91,12 @@
       if (!skel) continue;
       const [folder, glb] = models.get(skel);
       const apet = (tree.get(folder) || []).find((f) => f.endsWith('.apet'));
+      // clip names of the character: the viewer borrows the others' clips (shared motions)
+      let clips = null;
+      if (apet) { try { const d = store.read(AV + folder + '/' + apet); if (d) clips = PG.apetMotionNames(d); } catch (e) { clips = null; } }
       chars.set(cid & 0xFF, {
         name: `${INTL[folder] || folder} (${name})`, folder, skeleton: glb,
-        animations: apet ? `../data/anim/${folder}/${apet.slice(0, -5)}.anim.glb` : null, base: {}, slots: {},
+        animations: apet ? `../data/anim/${folder}/${apet.slice(0, -5)}.anim.glb` : null, clips, base: {}, slots: {},
       });
     }
 

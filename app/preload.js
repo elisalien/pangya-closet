@@ -14,6 +14,16 @@ contextBridge.exposeInMainWorld('closet', {
   openPage: () => ipcRenderer.invoke('client:openPage'),
   showFolder: () => ipcRenderer.invoke('client:showFolder'),
   confirm: (msg) => ipcRenderer.invoke('app:confirm', msg),
+  update: {
+    version: () => ipcRenderer.invoke('app:version'),
+    check: (force) => ipcRenderer.invoke('update:check', !!force),
+    download: () => ipcRenderer.invoke('update:download'),
+    cancel: () => ipcRenderer.invoke('update:cancel'),
+    install: () => ipcRenderer.invoke('update:install'),
+    openPage: () => ipcRenderer.invoke('update:openPage'),
+    onProgress: (fn) => ipcRenderer.on('up:progress', (e, p) => fn(p)),
+    onOpen: (fn) => ipcRenderer.on('up:open', () => fn()),
+  },
   on: (ch, fn) => {
     if (!/^dl:(progress|done|error)$/.test(ch)) return;
     ipcRenderer.on(ch, (e, data) => fn(data));

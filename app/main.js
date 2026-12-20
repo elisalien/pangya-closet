@@ -178,6 +178,163 @@ function stopDownload(cancel) {
   return clientState();
 }
 
+// ---------- app updates ----------
+// The installers are published as GitHub releases (.github/workflows/release.yml). The app asks
+// the GitHub API for the latest release, downloads the installer of its system into
+// userData/update (size and sha256 checked), then installs it:
+// - Windows: runs the NSIS installer silently (/S keeps the install folder) and quits; the
+//   installer starts the new version (--force-run).
+// - Linux: replaces the AppImage file the app runs from, then relaunches it.
+// - macOS: the app is not signed with a Developer ID, so it cannot replace itself: it opens the
+//   DMG and quits, and the user drags the app onto Applications.
+const UPDATE = { owner: 'elisalien', repo: 'pangya-closet' };
+const updDir = () => path.join(app.getPath('userData'), 'update');
+let upd = { info: null, checkedAt: 0, req: null, file: null };
+
+function parseVersion(v) {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(v || '').trim());
+  return m ? [+m[1], +m[2], +m[3]] : null;
+}
+function newer(a, b) { // a > b
+  const x = parseVersion(a), y = parseVersion(b);
+  if (!x || !y) return false;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
+  return false;
+}
+
+// GET with redirects (release assets redirect to another host).
+function httpsGet(url, headers, redirects = 5) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'PangyaCloset', ...headers } }, (res) => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects > 0) {
+        res.resume();
+        resolve(httpsGet(new URL(res.headers.location, url).href, headers, redirects - 1));
+        return;
+      }
+      resolve(res);
+    });
+    req.on('error', reject);
+    req.setTimeout(30000, () => req.destroy(new Error('délai dépassé')));
+  });
+}
+
+function pickAsset(assets) {
+  const plat = process.platform;
+  const re = plat === 'win32' ? /^Pangya-Closet-Setup-.+\.exe$/
+    : plat === 'darwin' ? new RegExp(`-mac-${process.arch}\\.dmg$`)
+    : /-linux-x86_64\.AppImage$/;
+  return (assets || []).find((a) => re.test(a.name)) || null;
+}
+
+// Install is possible from a packaged app; on Linux only from an AppImage.
+const canInstall = () => app.isPackaged && (process.platform !== 'linux' || !!process.env.APPIMAGE);
+
+async function checkUpdate(force) {
+  if (!force && upd.info && Date.now() - upd.checkedAt < 3600e3) return upd.info;
+  const res = await httpsGet(`https://api.github.com/repos/${UPDATE.owner}/${UPDATE.repo}/releases/latest`,
+    { Accept: 'application/vnd.github+json' });
+  let body = '';
+  res.setEncoding('utf8');
+  for await (const c of res) body += c;
+  if (res.statusCode === 404) throw new Error('aucune version publiée');
+  if (res.statusCode !== 200) throw new Error(`GitHub a répondu ${res.statusCode}`);
+  const rel = JSON.parse(body);
+  const version = String(rel.tag_name || '').replace(/^v/, '');
+  const asset = pickAsset(rel.assets);
+  upd.info = {
+    current: app.getVersion(), version, page: rel.html_url,
+    available: newer(version, app.getVersion()) && !!asset,
+    canInstall: canInstall(), platform: process.platform,
+    asset: asset && { name: asset.name, size: asset.size, url: asset.browser_download_url, digest: asset.digest || null },
+  };
+  upd.checkedAt = Date.now();
+  return upd.info;
+}
+
+async function downloadUpdate() {
+  const info = upd.info;
+  if (!info || !info.available) throw new Error('aucune mise à jour à télécharger');
+  if (upd.req) throw new Error('téléchargement déjà en cours');
+  const a = info.asset;
+  fs.mkdirSync(updDir(), { recursive: true });
+  const file = path.join(updDir(), a.name);
+  if (upd.file === file && size(file) === a.size) return { ok: true };
+  const res = await httpsGet(a.url, { Accept: 'application/octet-stream' });
+  if (res.statusCode !== 200) { res.resume(); throw new Error(`le serveur a répondu ${res.statusCode}`); }
+  upd.req = res;
+  const hash = require('crypto').createHash('sha256');
+  const out = fs.createWriteStream(file + '.part');
+  let got = 0, lastSent = 0;
+  try {
+    await new Promise((resolve, reject) => {
+      res.on('data', (c) => {
+        got += c.length; hash.update(c);
+        const now = Date.now();
+        if (now - lastSent > 200) { lastSent = now; send('up:progress', { received: got, total: a.size }); if (win) win.setProgressBar(got / a.size); }
+      });
+      res.on('error', reject);
+      res.on('close', () => { if (!res.complete) reject(new Error('téléchargement annulé')); });
+      out.on('error', reject);
+      out.on('finish', resolve);
+      res.pipe(out);
+    });
+  } catch (e) {
+    out.destroy();
+    fs.rmSync(file + '.part', { force: true });
+    throw e;
+  } finally {
+    upd.req = null;
+    if (win) win.setProgressBar(-1);
+  }
+  if (got !== a.size) { fs.rmSync(file + '.part', { force: true }); throw new Error('fichier incomplet'); }
+  if (a.digest && /^sha256:/.test(a.digest) && a.digest.slice(7) !== hash.digest('hex')) {
+    fs.rmSync(file + '.part', { force: true });
+    throw new Error('empreinte du fichier incorrecte');
+  }
+  fs.renameSync(file + '.part', file);
+  upd.file = file;
+  send('up:progress', { received: got, total: a.size });
+  return { ok: true };
+}
+
+function installUpdate() {
+  const file = upd.file;
+  if (!file || !fs.existsSync(file)) throw new Error("la mise à jour n'est pas téléchargée");
+  if (!canInstall()) throw new Error("installation impossible depuis cette version de l'app");
+  stopDownload(false); // the client download resumes at next launch
+  if (process.platform === 'win32') {
+    const { spawn } = require('child_process');
+    spawn(file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
+    setTimeout(() => app.exit(0), 300);
+  } else if (process.platform === 'linux') {
+    const target = process.env.APPIMAGE;
+    const tmp = target + '.new';
+    fs.copyFileSync(file, tmp);
+    fs.chmodSync(tmp, 0o755);
+    fs.renameSync(tmp, target);
+    fs.rmSync(file, { force: true });
+    app.relaunch({ execPath: target, args: [] });
+    app.exit(0);
+  } else {
+    shell.openPath(file).then(() => setTimeout(() => app.exit(0), 1500));
+  }
+  return { ok: true };
+}
+
+ipcMain.handle('app:version', () => app.getVersion());
+ipcMain.handle('update:check', async (e, force) => {
+  try { return { ok: true, ...(await checkUpdate(!!force)) }; } catch (err) { return { ok: false, current: app.getVersion(), error: err.message }; }
+});
+ipcMain.handle('update:download', async () => {
+  try { return await downloadUpdate(); } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('update:cancel', () => { if (upd.req) upd.req.destroy(); return { ok: true }; });
+ipcMain.handle('update:install', () => {
+  try { return installUpdate(); } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('update:openPage', () => shell.openExternal(upd.info && upd.info.page
+  ? upd.info.page : `https://github.com/${UPDATE.owner}/${UPDATE.repo}/releases`));
+
 ipcMain.handle('client:state', () => clientState());
 ipcMain.handle('client:download', () => startDownload());
 ipcMain.handle('client:pause', () => stopDownload(false));
@@ -230,6 +387,7 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
   { label: 'Closet', submenu: [
     { label: 'Ouvrir le Closet', accelerator: 'CmdOrCtrl+O', click: () => win && win.loadURL(ORIGIN + '/viewer/') },
     { label: 'Gérer le client du jeu…', accelerator: 'CmdOrCtrl+M', click: () => win && win.loadURL(ORIGIN + '/?manage=1') },
+    { label: 'Rechercher les mises à jour…', click: () => send('up:open') },
     ...(MAC ? [{ type: 'separator' }, { label: 'Fermer la fenêtre', accelerator: 'Cmd+W', click: () => win && win.close() }]
       : [{ type: 'separator' }, { role: 'quit', label: 'Quitter' }]),
   ] },
@@ -249,6 +407,8 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
 ]));
 
 app.whenReady().then(async () => {
+  // installer of an earlier update, no longer needed
+  try { fs.rmSync(updDir(), { recursive: true, force: true }); } catch (e) { /* still in use */ }
   try {
     await startServer();
   } catch (e) {

@@ -29,6 +29,22 @@ ICONS = {}  # filled in main() from data/icons/index.json
 
 IMG_EXT = (".jpg", ".dds", ".tga", ".png", ".bmp")
 
+
+def glb_clip_names(anim_dir, anim):
+    """Animation names of a character's .anim.glb (its JSON chunk), or None.
+    The viewer borrows the clips a character lacks from the others (shared motions)."""
+    if not anim:
+        return None
+    path = os.path.join(anim_dir, os.path.basename(anim))
+    try:
+        with open(path, "rb") as fh:
+            fh.read(12)
+            n = struct.unpack("<I", fh.read(4))[0]
+            fh.read(4)
+            return [a.get("name") for a in json.loads(fh.read(n)).get("animations", [])]
+    except (OSError, ValueError, struct.error):
+        return None
+
 # UI slot from the model code (second token of the file name)
 def slot_for(code, model):
     m = model.lower()
@@ -144,7 +160,8 @@ def main():
             anim = next((rel(os.path.join(anim_dir, f)) for f in os.listdir(anim_dir) if f.endswith(".anim.glb")), None)
         label = INTL_NAMES.get(folder, folder)
         chars[cid & 0xFF] = {"name": "%s (%s)" % (label, name), "folder": folder, "skeleton": glb,
-                             "animations": anim, "base": {}, "slots": {}}
+                             "animations": anim, "clips": glb_clip_names(anim_dir, anim),
+                             "base": {}, "slots": {}}
 
     skipped = 0
     subs = {}  # char index -> list of companion pieces (id & 0xE00 == 0x200, model *_SUB_<code>)

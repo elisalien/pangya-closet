@@ -10,23 +10,6 @@
 const SIZE = 512;
 const CLOSURES = [0.45, 0.8, 1.0];
 const OPENINGS = [0.35, 0.65, 1.0];
-// iris ellipses (u, v, rx, ry) per character, from tools/eye_masks.py ("solid" circles included)
-const EYES = {
-  male: [[0.145, 0.238, 0.05, 0.05]],
-  a_azer: [[0.21, 0.315, 0.0625, 0.014]], // a narrow slit: no iris to recolour, but it blinks
-  female: [[0.15, 0.246, 0.058, 0.055]],
-  c_cesillia: [[0.372, 0.508, 0.056, 0.064]],
-  d_max: [[0.257, 0.333, 0.026, 0.017]],
-  e_kooh: [[0.348, 0.411, 0.063, 0.063], [0.662, 0.413, 0.063, 0.064]],
-  g_arin: [[0.362, 0.312, 0.048, 0.06], [0.652, 0.312, 0.048, 0.06]],
-  h_kaz: [[0.355, 0.43, 0.043, 0.034], [0.64, 0.43, 0.043, 0.034]],
-  i_lucia: [[0.318, 0.368, 0.05, 0.053], [0.672, 0.368, 0.05, 0.053]],
-  j_nell: [[0.35, 0.305, 0.05, 0.05], [0.655, 0.303, 0.05, 0.05]],
-  k_spika: [[0.30, 0.35, 0.068, 0.068], [0.695, 0.35, 0.068, 0.068]],
-  mm_nuri: [[0.305, 0.447, 0.063, 0.077], [0.688, 0.447, 0.063, 0.077]],
-  ff_hana: [[0.318, 0.337, 0.063, 0.072], [0.686, 0.337, 0.063, 0.072]],
-  cc_cesillia: [[0.315, 0.352, 0.064, 0.056], [0.682, 0.352, 0.064, 0.056]],
-};
 // mouth height (v) on the mirrored half faces, where the jaw shading is found first
 const MOUTH_V = { male: 0.385, female: 0.385 };
 // mirrored faces whose mouth line stops short of the centre seam: searched around (u, v),
@@ -431,9 +414,9 @@ function native(lay, n) {
   return out;
 }
 
-async function build(folder, bytes) {
-  const eyes = EYES[folder];
-  if (!eyes) return null;
+// eyes: the iris ellipses (u, v, rx, ry) of the character, from irises.js
+async function build(folder, bytes, eyes) {
+  if (!eyes?.length) return null;
   const bmp = await createImageBitmap(new Blob([bytes]), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const res = bmp.width;
   const cv = new OffscreenCanvas(W, H), cx = cv.getContext('2d', { willReadFrequently: true });
@@ -475,9 +458,9 @@ async function build(folder, bytes) {
 }
 
 onmessage = async (e) => {
-  const { id, folder, bytes } = e.data;
+  const { id, folder, bytes, eyes } = e.data;
   try {
-    const r = await build(folder, bytes);
+    const r = await build(folder, bytes, eyes);
     if (!r) { postMessage({ id, result: null }); return; }
     const all = [r.base, ...r.eyes, ...r.mouths];
     postMessage({ id, result: r }, all.map((x) => x.buffer));

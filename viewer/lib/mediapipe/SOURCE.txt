@@ -1,0 +1,4 @@
+@mediapipe/tasks-vision 1.5.0 (npm), Apache-2.0: vision_bundle.mjs, wasm/vision_wasm_internal.*
+pose_landmarker_lite.task (float16, latest), Apache-2.0:
+https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task
+Used by viewer/bodytrack.js (VTuber mode, webcam body tracking), offline.

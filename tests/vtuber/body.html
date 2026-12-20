@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="fr">
+<meta charset="utf-8">
+<title>Test suivi du corps : un viewer animé sert de webcam à un autre</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1d1f24; color: #ddd; font: 13px sans-serif; }
+  body { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr; }
+  header { grid-column: 1 / 3; padding: 6px 10px; }
+  iframe { border: 0; width: 100%; height: 100%; }
+</style>
+<header>Gauche : viewer qui joue une animation (la « webcam »). Droite : viewer dont le corps suit l'image de gauche (MediaPipe Pose). <span id="msg"></span></header>
+<iframe id="src" src="../../viewer/index.html?vtsrc=1"></iframe>
+<iframe id="dst" src="../../viewer/index.html?vtdst=1"></iframe>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const ready = (f) => new Promise((res) => { const tick = () => { const v = f.contentWindow?.__viewer; if (v?.state?.root && v.bodyTrack) res(v); else setTimeout(tick, 300); }; tick(); });
+const [a, b] = await Promise.all([ready($('src')), ready($('dst'))]);
+// both: no panels, so the source image is the character alone
+for (const f of [$('src'), $('dst')]) {
+  const s = f.contentDocument.createElement('style');
+  s.textContent = '.ui, aside { display: none !important; }';
+  f.contentDocument.head.append(s);
+  f.contentWindow.dispatchEvent(new Event('resize'));
+}
+const canvas = $('src').contentDocument.querySelector('canvas');
+const stream = canvas.captureStream(30);
+await b.bodyTrack.start({ stream });
+$('msg').textContent = 'suivi démarré';
+window.A = a; window.B = b;
+</script>
+</html>

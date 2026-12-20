@@ -193,6 +193,11 @@ body.collapsed .rail { border-right: 0; }
 .variants button { width: 44px; height: 52px; border-radius: 10px; background: rgba(255,255,255,.7) center/contain no-repeat; border: 1px solid var(--hair); font-size: 11px; font-weight: 700; color: var(--muted); }
 .variants button:hover { border-color: var(--faint); }
 .variants button.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+/* tattoos: ink swatches, side of a limb tattoo */
+.variants.tat-inks button { width: 26px; height: 26px; border-radius: 50%; }
+.tat-side { display: flex; align-items: center; gap: 4px; margin: 6px 0 2px; font-size: 12px; color: var(--muted); }
+.tat-side span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tat-side .pill.on { border-color: var(--accent); color: var(--accent); }
 .adjust label { display: flex; align-items: center; gap: 10px; padding: 4px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .adjust label span { flex: 0 0 104px; }
 .adjust input[type=range] { flex: 1; min-width: 0; }
@@ -230,6 +235,7 @@ body.collapsed .rail { border-right: 0; }
 #dock { position: fixed; left: calc(24px + var(--pwe)); transition: left .22s ease; right: 12px; bottom: 12px; height: 62px; max-width: 860px; margin: 0 auto; display: flex; align-items: center; gap: 12px; padding: 0 14px 0 12px; }
 #dock .icon.accent { width: 40px; height: 40px; border-radius: 13px; }
 #dock .icon svg { width: 16px; height: 16px; }
+#dock #video.rec { color: #fff; background: #e5484d; }
 #play svg { fill: currentColor; }
 #anim {
   flex: 0 1 240px; min-width: 120px; height: 38px; padding: 0 30px 0 12px; border-radius: 12px; border: 1px solid var(--hair); outline: none; font-weight: 600; cursor: pointer;
@@ -398,3 +404,32 @@ body.lite-ui .glass { -webkit-backdrop-filter: none; backdrop-filter: none; back
 #export .export-list { display: grid; gap: 6px; margin: 4px 0 12px; }
 #export .export-list .pill { height: auto; min-height: 44px; margin: 0; padding: 8px 14px; flex-direction: column; align-items: flex-start; gap: 2px; }
 #export .export-list small { font-weight: 400; font-size: 11px; color: var(--muted); }
+
+/* ---------- custom print T-shirt (tee.js) ---------- */
+.tee-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
+.tee-panel .hair-src { padding: 0 2px; }
+.tee-panel .tee-swatches { margin: 0 2px 2px; gap: 6px; }
+.tee-panel .tee-swatches button { width: 24px; height: 24px; }
+.tee-panel .tee-check { padding: 2px; gap: 8px; cursor: pointer; }
+.tee-panel .tee-check input { margin: 0; accent-color: var(--accent); }
+.tee-panel .tee-check span { flex: 1; }
+.tee-side { margin-top: 4px; }
+.tee-editor { position: relative; border-radius: 14px; overflow: hidden; border: 1px solid var(--hair); }
+.tee-editor canvas { display: block; width: 100%; max-width: 100%; height: auto; aspect-ratio: 1; touch-action: none; outline: none; }
+.tee-editor canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.tee-editor.drop { box-shadow: 0 0 0 3px var(--accent-soft); border-color: var(--accent); }
+.tee-panel .hint { margin: 0 2px; line-height: 1.4; }
+.tee-panel .pill.wide { margin-top: 0; }
+.tee-layers { display: grid; gap: 4px; }
+.tee-layer { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 4px; border-radius: 10px; border: 1px solid transparent; cursor: pointer; font-size: 12px; font-weight: 600; }
+.tee-layer:hover { background: var(--hover); }
+.tee-layer.on { background: #fff; border-color: var(--accent); }
+.tee-layer.other { opacity: .55; }
+.tee-layer .th { flex: none; width: 34px; height: 34px; border-radius: 8px; background-size: contain; background-position: center; background-repeat: no-repeat; border: 1px solid var(--hair); }
+.tee-layer .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tee-layer .nm small { display: block; color: var(--faint); font-weight: 500; font-size: 11px; }
+.tee-layer .mini { flex: none; width: 24px; height: 24px; border-radius: 7px; color: var(--muted); font-size: 12px; }
+.tee-layer .mini:hover { background: rgba(20,24,38,.08); color: var(--ink); }
+.tee-ctrl[hidden] { display: none; }
+.tee-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.tee-acts .pill { margin-top: 0; }

@@ -289,6 +289,19 @@ export function createWorld(ctx) {
     actor.action = null;
     actor.clip = clipName;
     const clip = clipName ? actor.clips.find((c) => c.name === clipName) : null;
+    if (clipName && !clip && ctx.borrowClip) {
+      // a clip this character does not have: borrowed from another one (main.js), then played
+      ctx.bindPose(actor.root, actor.char).then(() => { bodyStretch(actor.rig); ctx.markDirty(); });
+      ctx.borrowClip(actor.char, clipName).then((c) => {
+        if (!c || actor.clip !== clipName || !actors.includes(actor)) return;
+        if (!actor.clips.includes(c)) actor.clips.push(c);
+        playActor(actor, clipName, time);
+        if (selected === actor) buildActorPanel();
+      }).catch(ctx.fail);
+      ctx.markDirty();
+      return;
+    }
+    if (clip?.userData?.donor) ctx.bindPose(actor.root, actor.char); // bones it does not key: bind pose
     if (clip) {
       const a = actor.mixer.clipAction(clip);
       a.reset();
@@ -600,10 +613,13 @@ export function createWorld(ctx) {
     sel.setAttribute('aria-label', 'Animation de ' + a.name);
     sel.appendChild(new Option('Pose de référence (T-pose)', ''));
     const groups = {};
-    a.clips.forEach((c) => {
-      const { fr, group } = ctx.motionInfo(c.name);
+    // every motion of the game: the ones this character lacks are borrowed when played
+    const names = ctx.motionNames ? ctx.motionNames(a.char) : a.clips.map((c) => c.name);
+    if (a.clip && !names.includes(a.clip)) names.push(a.clip);
+    names.forEach((name) => {
+      const { fr, group } = ctx.motionInfo(name);
       if (!groups[group]) { groups[group] = document.createElement('optgroup'); groups[group].label = group; sel.appendChild(groups[group]); }
-      groups[group].appendChild(new Option(fr, c.name));
+      groups[group].appendChild(new Option(fr, name));
     });
     sel.value = a.clip || '';
     sel.onchange = () => { playActor(a, sel.value || null, 0); buildActorList(); save(); };
@@ -803,5 +819,27 @@ export function createWorld(ctx) {
     helpers(on) { if (on) camera.layers.enable(HELPERS); else camera.layers.disable(HELPERS); },
     onPane() { placeRing(); if (!ctx.isActive()) canvas.style.cursor = ''; },
     initLighting() { applyLighting(); syncPresetButtons(); },
+    // lighting and scene carried by a saved look
+    lightData: () => JSON.parse(JSON.stringify(light)),
+    setLight(data) {
+      if (!data?.preset) return;
+      if ($('light')) $('light').value = data.preset;
+      if (!data.custom) { setPreset(data.preset); return; }
+      light = Object.assign(fromPreset(data.preset), JSON.parse(JSON.stringify(data)));
+      write(LIGHT_KEY, light);
+      applyLighting();
+      syncPresetButtons();
+      buildLightPanel();
+    },
+    sceneData: () => ({ liveShown, actors: actors.map(actorData) }),
+    async loadScene(data) {
+      if (busy || !data) return;
+      clear();
+      write(WORLD_KEY, { liveShown: data.liveShown ?? true, actors: data.actors || [] });
+      if (data.actors?.length) await reload();
+      else setLiveShown(data.liveShown ?? true);
+      if ($('world-live')) $('world-live').checked = liveShown;
+      buildActorList();
+    },
   };
 }

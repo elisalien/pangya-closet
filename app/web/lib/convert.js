@@ -308,6 +308,16 @@
     return { bones, anims, motions };
   }
 
+  // the motion names of an .apet (its MOTI block only), for the manifest: which character has which clip
+  function apetMotionNames(data) {
+    const names = [];
+    for (const [id, r] of blocks(data)) {
+      if (id !== 'MOTI') continue;
+      for (let n = r.u32(); n--;) { names.push(dec(readFixed(r))); r.u32(); r.u32(); readFixed(r); readFixed(r); r.f32(); readFixed(r); }
+    }
+    return names.length ? names : ['all'];
+  }
+
   // numpy.searchsorted on an ascending array
   function lowerBound(a, x) { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < x) lo = m + 1; else hi = m; } return lo; }
   function upperBound(a, x) { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] <= x) lo = m + 1; else hi = m; } return lo; }
@@ -363,5 +373,5 @@
   }
 
   PG.Reader = Reader; PG.dec = dec;
-  PG.parsePet = parsePet; PG.petToGlb = petToGlb; PG.apetToGlb = apetToGlb; PG.skinWeights = skinWeights;
+  PG.parsePet = parsePet; PG.petToGlb = petToGlb; PG.apetToGlb = apetToGlb; PG.apetMotionNames = apetMotionNames; PG.skinWeights = skinWeights;
 })(globalThis.PG = globalThis.PG || {});

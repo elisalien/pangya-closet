@@ -74,10 +74,17 @@ powershell -ExecutionPolicy Bypass -File tools\install_shortcut.ps1
 - Lunettes and Oreilles d'animal: accessories built in code (`viewer/extras.js`), not taken from
   the game. 17 glasses shapes (round, oval, cat-eye, aviator, half-moon, clubmaster, heart, star,
   flower, visor, monocle...) and 8 ear types (cat, lynx, rabbit, lop rabbit, floppy and pointed dog,
-  wolf, fox), each with colourways, one of them "Couleur des cheveux" for the ears. They are fitted
-  on every character: the glasses on the irises (found with the iris masks), the ears on the
-  hair (ray cast on the hair triangles). "Ajustement" sliders move or resize them; the setting
-  is saved with the look.
+  wolf, fox), each with colourways, one of them "Couleur des cheveux" for the ears. The glasses
+  are low poly like the game's own (86 to 280 triangles: lenses of 6 to 20 corners, rims of a
+  front face and a wall, temples and bridge of 3 or 4 sides, flat shading) and carry small
+  painted 32 px textures (edging and glints on the frame, tortoiseshell, shaded lenses, a
+  painted reflection on its own layer, "Reflets des verres" in Couleurs). They are fitted
+  on every character: the glasses on the irises (found with the iris masks, else the eye height
+  of `data/hair/heads.json`), moved forward until rims and lenses clear the face (ray cast on
+  the face; the rims may rest on the nose), temples to the top of the ears; `GLASSES_FIT` in
+  `viewer/main.js` holds the few per-character corrections. The ears sit on the
+  hair (ray cast on the hair triangles). "Ajustement" sliders move or resize them on top of
+  that default; the setting is saved with the look.
 - Skin marks and stickers (`viewer/marks.js`): Visage > "Marques et stickers" (light or dense
   freckles, soft or manga blush, cat whiskers, beauty mark, cheek and nose bandages, heart,
   star and sparkle stickers) and "Pansements" in Haut / Mains / Bas (knees, forearms, hands).
@@ -93,6 +100,21 @@ powershell -ExecutionPolicy Bypass -File tools\install_shortcut.ps1
   and the mouth found on the face texture (the row darker than the rows around it, weighted by its
   width); faces without iris masks (Azer, Max) get their eye line from the texture too.
   "Ajustement" nudges height, size and spacing. Saved with the look and in undo.
+- Custom print T-shirt (`viewer/tee.js`): Haut > "T-shirt personnalisé", first item of every
+  character. It is a top of the character (its base top, or any of its own tops: "Coupe") in a
+  plain fabric colour ("Tissu", free colour or presets) that keeps the folds painted in the game
+  texture ("Plis du tissu", 0 = flat) and, optionally, the skin painted in it (necklines, bare arms).
+  Images (PNG with transparency, also WebP, GIF, JPEG, SVG; button or drop on the editor) go on two
+  sheets, "Devant" and "Dos", laid on the shirt's box in bind-pose space; the editor shows the
+  shirt from that side: drag to move, corner handle or wheel for the size, top handle or
+  `Maj` + wheel for the rotation, arrows to nudge, `Suppr` to remove; sliders for size, rotation and
+  opacity, mirror, duplicate, move to the other side, layer order. Up to 24 images. The texture is
+  baked on the GPU in the shirt's UV layout (each texel finds its place on the sheet facing the
+  same way, fading on the sides), so it follows the animation, the lighting styles, the export
+  and the World tab. The look and undo keep the settings and the image ids; the images themselves
+  are kept in the browser's IndexedDB (a look opened in another browser loses them). The shirt
+  follows when the character changes; the placement is relative to the shirt's box, so a print
+  keeps about the same place on every character.
 - Jewellery, also built in `viewer/extras.js`, fitted on every character:
   - Boucles d'oreilles (Visage): studs, pearls, star studs, small hoops, big hoops, drops, hearts,
     crescent moons and long chains, each in several metal and stone colourways. They hang from the
@@ -211,6 +233,22 @@ powershell -ExecutionPolicy Bypass -File tools\install_shortcut.ps1
 
    This writes `data/hair/combo/` and `data/hair/combos.json` (game assets: not copied to the
    desktop app, which lists no combo).
+
+   Hats and hair accessories without the copy of the default hair most of them carry (the
+   game models a cap, a crown or a fox mask with the character's default hair inside, often
+   pressed under the brim). The triangles painted with the hair texture that lie on the
+   default hair are removed, so the accessory is worn over any hairstyle; items sold as
+   hairstyles that are left with no hair of their own (crowns, masks, the SSAF cap...) are
+   listed with the hats. Wigs and full masks are left as they are. Run after `hair_variants.py`
+   (it reads `data/hair/heads.json`):
+
+   ```powershell
+   python -I tools\hat_split.py viewer\manifest.json
+   ```
+
+   This writes `data/hair/acc/` and `data/hair/hat_split.json`. In the viewer, the hair under
+   a hat is pressed under the hat's shell (ray cast from the middle of the skull), and the
+   hairstyles and hats are shown worn on the owner's head in the item lists.
 
    Casual and streetwear clothes made from the game's own garments (T-shirts, sweaters,
    hoodies, jeans, trousers, sneakers of every character): derived textures (plain colours,
@@ -359,6 +397,23 @@ French names `data/i18n/*.fr.json` (the only part of `data/` that `.gitignore` k
   select all, so they work in the search fields; no Undo item, so `Cmd+Z` / `Cmd+Shift+Z` reach the
   Closet's own undo) and Affichage (full screen `Ctrl+Cmd+F`). `web/chrome.js` shows `⌘` instead
   of `Ctrl` in the shortcut hints.
+
+### In-app updates
+
+The app checks the latest GitHub release of `elisalien/pangya-closet` (`UPDATE` in `app/main.js`)
+a few seconds after launch, once per session; settings menu > Mises à jour turns it off, and
+"Rechercher maintenant" (also Closet > Rechercher les mises à jour…) checks on demand. When the
+release is newer than `app/package.json`'s version, a card offers to install it: the app downloads
+the installer of its system (size and the release asset's sha256 checked) and then:
+
+- Windows: runs `Pangya-Closet-Setup-<version>.exe /S --updated --force-run` and quits; the
+  installer keeps the install folder and starts the new version.
+- Linux (AppImage only): replaces the AppImage file and relaunches it.
+- macOS: the app has no Developer ID signature, so it cannot replace itself. It opens the DMG and
+  quits; the user drags the app onto Applications.
+
+"Ignorer cette version" stays quiet until a newer release. The update relies on the asset names of
+the release workflow: keep them if you change `artifactName`.
 
 `tools/site_test.js` checks the JS ports in `app/web/lib` against the Python outputs with Node
 (`zip`, `pak`, `pet`, `apet` tests).

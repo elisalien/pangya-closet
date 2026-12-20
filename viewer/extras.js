@@ -9,41 +9,29 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // ---------- 2D outlines (CCW, closed, last point != first) ----------
-const N = 72;
-const ellipse = (a, b, cy = 0) => Array.from({ length: N }, (_, i) => {
-  const t = (i / N) * Math.PI * 2;
-  return [a * Math.cos(t), cy + b * Math.sin(t)];
+// Low poly like the game's own glasses (the round "spin" glasses of every character: lenses
+// of 12 sides, 185 triangles in all): an outline is a handful of corners, a round lens a 12-gon.
+const N = 72; // points of the dense heart, cut down by corners()
+const ellipse = (a, b, n = 12, rot = 0) => Array.from({ length: n }, (_, i) => {
+  const t = rot + (i / n) * Math.PI * 2;
+  return [a * Math.cos(t), b * Math.sin(t)];
 });
-const superEllipse = (a, b, p) => Array.from({ length: N }, (_, i) => {
-  const t = (i / N) * Math.PI * 2, c = Math.cos(t), s = Math.sin(t);
+const superEllipse = (a, b, p, n = 12) => Array.from({ length: n }, (_, i) => {
+  const t = (i / n) * Math.PI * 2, c = Math.cos(t), s = Math.sin(t);
   return [a * Math.sign(c) * Math.abs(c) ** (2 / p), b * Math.sign(s) * Math.abs(s) ** (2 / p)];
 });
-const polygon = (n, r, rot = 0) => {
-  // densified so the frame offset has enough points at each corner
-  const out = [];
-  for (let k = 0; k < n; k++) {
-    const a0 = rot + (k / n) * Math.PI * 2, a1 = rot + ((k + 1) / n) * Math.PI * 2;
-    for (let j = 0; j < 6; j++) {
-      const f = j / 6;
-      out.push([r * ((1 - f) * Math.cos(a0) + f * Math.cos(a1)), r * ((1 - f) * Math.sin(a0) + f * Math.sin(a1))]);
-    }
-  }
-  return out;
-};
-// rounded corners on any polygon (quadratic fillet at every vertex)
-function rounded(pts, r, steps = 5) {
+const polygon = (n, r, rot = 0) => ellipse(r, r, n, rot);
+// cut corners: every vertex becomes two, r away from it along its edges
+// ([x, y, r] gives a vertex its own r; 0 keeps it sharp)
+function chamfer(pts, r) {
   const out = [];
   const n = pts.length;
   for (let i = 0; i < n; i++) {
-    const p = pts[i], a = pts[(i - 1 + n) % n], b = pts[(i + 1) % n];
+    const p = pts[i], a = pts[(i - 1 + n) % n], b = pts[(i + 1) % n], rr = p[2] ?? r;
+    if (!rr) { out.push([p[0], p[1]]); continue; }
     const la = Math.hypot(a[0] - p[0], a[1] - p[1]), lb = Math.hypot(b[0] - p[0], b[1] - p[1]);
-    const ra = Math.min(r, la / 2), rb = Math.min(r, lb / 2);
-    const s = [p[0] + (a[0] - p[0]) * ra / la, p[1] + (a[1] - p[1]) * ra / la];
-    const e = [p[0] + (b[0] - p[0]) * rb / lb, p[1] + (b[1] - p[1]) * rb / lb];
-    for (let k = 0; k <= steps; k++) {
-      const t = k / steps, u = 1 - t;
-      out.push([u * u * s[0] + 2 * u * t * p[0] + t * t * e[0], u * u * s[1] + 2 * u * t * p[1] + t * t * e[1]]);
-    }
+    const ra = Math.min(rr, la * 0.45), rb = Math.min(rr, lb * 0.45);
+    out.push([p[0] + (a[0] - p[0]) * ra / la, p[1] + (a[1] - p[1]) * ra / la], [p[0] + (b[0] - p[0]) * rb / lb, p[1] + (b[1] - p[1]) * rb / lb]);
   }
   return out;
 }
@@ -51,14 +39,15 @@ const map = (pts, f) => pts.map(([x, y]) => f(x, y));
 const area = (pts) => pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2;
 const ccw = (pts) => (area(pts) < 0 ? pts.slice().reverse() : pts);
 
-// outward offset with a miter limit (keeps stars and hearts from spiking)
+// outward offset with a miter limit (keeps stars and hearts from spiking);
+// d: one distance, or one per point
 function offset(pts, d) {
   const n = pts.length;
   return pts.map((p, i) => {
     const a = pts[(i - 1 + n) % n], b = pts[(i + 1) % n];
     const n1 = norm([p[1] - a[1], a[0] - p[0]]), n2 = norm([b[1] - p[1], p[0] - b[0]]);
     const m = norm([n1[0] + n2[0], n1[1] + n2[1]]);
-    const k = d / Math.max(m[0] * n1[0] + m[1] * n1[1], 0.45);
+    const k = (d[i] ?? d) / Math.max(m[0] * n1[0] + m[1] * n1[1], 0.45);
     return [p[0] + m[0] * k, p[1] + m[1] * k];
   });
 }
@@ -84,38 +73,51 @@ const star = (r1, r2) => {
   }
   return out;
 };
-const flower = () => Array.from({ length: N * 2 }, (_, i) => {
-  const t = (i / (N * 2)) * Math.PI * 2, r = 0.23 + 0.06 * Math.cos(6 * t);
-  return [r * Math.cos(t), r * Math.sin(t)];
+// five petals of four corners each: the notch before the petal, a shoulder, the tip, a shoulder
+const flower = () => Array.from({ length: 20 }, (_, i) => {
+  const a = Math.PI / 2 + (Math.floor(i / 4) / 5) * Math.PI * 2 + [-0.628, -0.36, 0, 0.36][i % 4];
+  const r = [0.15, 0.27, 0.31, 0.27][i % 4];
+  return [r * Math.cos(a), r * Math.sin(a)];
 });
+// half-moon: the lower half of an oval under a straight top
+const halfmoon = () => [...Array.from({ length: 7 }, (_, k) => [0.27 * Math.cos(Math.PI * (1 + k / 6)), 0.17 * Math.sin(Math.PI * (1 + k / 6))]), [0.25, 0.035], [-0.25, 0.035]];
+// visor: columns [x, bottom, top] of its right half, mirrored; the outline runs along the
+// bottom from left to right, then back along the top, so the lens is a strip of quads that
+// can wrap round the face (GLASSES.shield.bend)
+const VISOR = [[0, -0.02, 0.3], [0.12, -0.13, 0.3], [0.28, -0.24, 0.3], [0.6, -0.2, 0.3], [0.9, -0.13, 0.26], [1.0, 0, 0.17]];
+const visor = () => {
+  const cols = [...VISOR.slice(1).reverse().map(([x, b, t]) => [-x, b, t]), ...VISOR];
+  return [...cols.map(([x, b]) => [x, b]), ...cols.slice().reverse().map(([x, , t]) => [x, t])];
+};
 
-// cx: lens centre from the middle of the face; t: frame width; wrap: lenses turned back (rad)
+// cx: lens centre from the middle of the face; t: frame width (brow: its width over the top
+// of the lens); the lenses are turned back a little (WRAP in buildGlasses)
 export const GLASSES = {
   round:    { fr: 'Rondes', cx: 0.43, t: 0.035, lens: () => ellipse(0.26, 0.26) },
   oval:     { fr: 'Ovales', cx: 0.43, t: 0.04, lens: () => ellipse(0.32, 0.21) },
-  rect:     { fr: 'Rectangulaires', cx: 0.44, t: 0.045, lens: () => rounded([[-0.33, -0.18], [0.33, -0.18], [0.33, 0.18], [-0.33, 0.18]], 0.06) },
-  square:   { fr: 'Carrées épaisses', cx: 0.44, t: 0.08, lens: () => rounded([[-0.3, -0.2], [0.28, -0.2], [0.36, 0.2], [-0.34, 0.21]], 0.07) },
-  cateye:   { fr: 'Œil de chat', cx: 0.44, t: 0.06, lens: () => rounded([[-0.3, -0.12], [-0.12, -0.21], [0.22, -0.17], [0.38, 0.06], [0.4, 0.26], [-0.31, 0.15]], 0.08) },
+  rect:     { fr: 'Rectangulaires', cx: 0.44, t: 0.045, lens: () => chamfer([[-0.33, -0.18], [0.33, -0.18], [0.33, 0.18], [-0.33, 0.18]], 0.06) },
+  square:   { fr: 'Carrées épaisses', cx: 0.44, t: 0.08, lens: () => chamfer([[-0.3, -0.2], [0.28, -0.2], [0.36, 0.2], [-0.34, 0.21]], 0.07) },
+  cateye:   { fr: 'Œil de chat', cx: 0.44, t: 0.06, lens: () => chamfer([[-0.3, -0.12], [-0.12, -0.21], [0.22, -0.17], [0.38, 0.06], [0.42, 0.27, 0.03], [-0.31, 0.15]], 0.07) },
   aviator:  { fr: 'Aviateur', cx: 0.44, t: 0.025, lens: () => map(ellipse(0.32, 0.25), (x, y) => [x, y < 0 ? y * (1.05 - 0.35 * (x / 0.32)) : y * 0.85]) },
-  halfmoon: { fr: 'Demi-lune', cx: 0.42, t: 0.03, y: -0.1, lens: () => rounded([...ellipse(0.27, 0.17).filter(([, y]) => y < -0.001), [-0.27, 0.02], [0.27, 0.02]].sort((a, b) => Math.atan2(a[1] + 0.05, a[0]) - Math.atan2(b[1] + 0.05, b[0])), 0.03) },
+  halfmoon: { fr: 'Demi-lune', cx: 0.42, t: 0.03, y: -0.1, lens: halfmoon },
   browline: { fr: 'Clubmaster', cx: 0.44, t: 0.02, brow: 0.085, lens: () => map(superEllipse(0.31, 0.21, 3), (x, y) => [x, y < 0 ? y * 1.05 : y * 0.9]) },
   hexagon:  { fr: 'Hexagonales', cx: 0.44, t: 0.035, lens: () => polygon(6, 0.29) },
   octagon:  { fr: 'Octogonales', cx: 0.44, t: 0.035, lens: () => polygon(8, 0.28, Math.PI / 8) },
-  heart:    { fr: 'Cœur', cx: 0.45, t: 0.05, lens: heart },
-  star:     { fr: 'Étoile', cx: 0.46, t: 0.05, lens: () => star(0.34, 0.16) },
+  heart:    { fr: 'Cœur', cx: 0.45, t: 0.05, lens: () => corners(heart(), 14) },
+  star:     { fr: 'Étoile', cx: 0.46, t: 0.05, lens: () => corners(star(0.34, 0.16), 10) },
   flower:   { fr: 'Fleur', cx: 0.44, t: 0.045, lens: flower },
-  butterfly:{ fr: 'Papillon XXL', cx: 0.47, t: 0.06, lens: () => rounded([[-0.3, -0.2], [0.05, -0.3], [0.38, -0.18], [0.46, 0.2], [0.3, 0.3], [-0.32, 0.18]], 0.12) },
-  shield:   { fr: 'Masque visière', single: true, t: 0.06, lens: () => rounded([[-0.95, -0.12], [-0.25, -0.24], [-0.1, -0.12], [0, -0.02], [0.1, -0.12], [0.25, -0.24], [0.95, -0.12], [1.0, 0.2], [0.6, 0.3], [-0.6, 0.3], [-1.0, 0.2]], 0.1) },
+  butterfly:{ fr: 'Papillon XXL', cx: 0.47, t: 0.06, lens: () => chamfer([[-0.3, -0.2], [0.05, -0.3], [0.38, -0.18], [0.46, 0.2], [0.3, 0.3], [-0.32, 0.18]], 0.1) },
+  shield:   { fr: 'Masque visière', single: true, t: 0.05, bend: 0.3, lens: visor },
   rimless:  { fr: 'Sans monture', cx: 0.43, t: 0, lens: () => superEllipse(0.31, 0.2, 2.6) },
   monocle:  { fr: 'Monocle', cx: 0.43, t: 0.03, mono: true, lens: () => ellipse(0.25, 0.25) },
 };
 
-// colourways: [suffix, label, frame, lens, lens opacity]
-const CLEAR = ['#e8f4ff', 0.16];
+// colourways: [suffix, label, frame, lens, lens opacity, frame texture (glassTexture)]
+const CLEAR_LENS = ['#e8f4ff', 0.16];
 const FRAMES = [
-  ['noir', 'Noir', '#18181c', ...CLEAR], ['ecaille', 'Écaille', '#6b3a1e', ...CLEAR], ['dore', 'Doré', '#d4af37', ...CLEAR],
-  ['argent', 'Argent', '#c9ced6', ...CLEAR], ['rose', 'Rose', '#f28fb4', ...CLEAR], ['rouge', 'Rouge', '#c8102e', ...CLEAR],
-  ['blanc', 'Blanc', '#f4f1ee', ...CLEAR], ['bleu', 'Bleu', '#2f56c9', ...CLEAR],
+  ['noir', 'Noir', '#18181c', ...CLEAR_LENS], ['ecaille', 'Écaille', '#b8773a', ...CLEAR_LENS, 'glass-shell'], ['dore', 'Doré', '#d4af37', ...CLEAR_LENS],
+  ['argent', 'Argent', '#c9ced6', ...CLEAR_LENS], ['rose', 'Rose', '#f28fb4', ...CLEAR_LENS], ['rouge', 'Rouge', '#c8102e', ...CLEAR_LENS],
+  ['blanc', 'Blanc', '#f4f1ee', ...CLEAR_LENS], ['bleu', 'Bleu', '#2f56c9', ...CLEAR_LENS],
   ['soleil', 'Solaires', '#18181c', '#16161a', 0.86], ['miroir', 'Miroir bleu', '#d4af37', '#2f8fff', 0.75],
   ['rosees', 'Verres rosés', '#f4f1ee', '#ff6fa8', 0.55], ['ambre', 'Verres ambrés', '#6b3a1e', '#e39a2b', 0.6],
 ];
@@ -131,36 +133,25 @@ const FRAMES_BY_SHAPE = {
 };
 
 // ---------- ears ----------
-// outline in the ear plane (x across, y along the ear, base at y = 0), bend = droop (rad),
-// cup = how much the ear is hollowed, s = distance from the middle of the head, tilt = outward lean
-const triEar = (bw, h, tipX = 0.03, bulge = 0.06) => {
-  const out = [];
-  const side = (a, b, sgn) => {
-    for (let k = 0; k < 14; k++) {
-      const t = k / 14;
-      const mx = (a[0] + b[0]) / 2 + sgn * bulge, my = (a[1] + b[1]) / 2;
-      const u = 1 - t;
-      out.push([u * u * a[0] + 2 * u * t * mx + t * t * b[0], u * u * a[1] + 2 * u * t * my + t * t * b[1]]);
-    }
-  };
-  side([bw, 0], [tipX, h], 1);
-  side([tipX, h], [-bw, 0], -1);
-  for (let k = 0; k < 6; k++) { const t = k / 6; out.push([-bw + 2 * bw * t, -0.03 * Math.sin(Math.PI * t)]); }
-  return rounded(out.filter((_, i) => i % 1 === 0), 0.03, 2);
-};
-const longEar = (bw, len, pinch = 0.5) => map(ellipse(bw, len / 2, len / 2), (x, y) => {
-  const f = Math.min(1, y / (len * 0.35));
-  return [x * (pinch + (1 - pinch) * (f * f * (3 - 2 * f))), y];
-});
+// Low poly like the game's own models: a grid of a few rows along the ear and 5 columns
+// across it, a cupped front (fur rim, inner part, fur near the tip) and a rounded back,
+// smooth-shaded, with small painted textures (earTexture) for the fur and the inside.
+// shape: tri [half base width, height, tip lean, side bulge] or long [half width, length, pinch];
+// rows: where the rows sit along the ear (0 = base, 1 = tip);
+// bend = droop (rad) over bendLen, cup = how much the ear is hollowed,
+// s = distance from the middle of the head, tilt = outward lean, inner = width of the inside
+const TRI_ROWS = [0, 0.38, 0.72, 1];
+const TALL_ROWS = [0, 0.3, 0.58, 0.82, 1];
+const LONG_ROWS = [0, 0.12, 0.3, 0.5, 0.7, 0.86, 1];
 export const EARS = {
-  cat:    { fr: 'Chat', s: 0.6, tilt: 0.38, cup: 0.5, depth: 0.09, outline: () => triEar(0.32, 0.68), inner: 0.62 },
-  lynx:   { fr: 'Chat à pompons', s: 0.6, tilt: 0.32, cup: 0.5, depth: 0.09, outline: () => triEar(0.32, 0.76, 0.05), inner: 0.6, tuft: true },
-  rabbit: { fr: 'Lapin', s: 0.36, tilt: 0.22, cup: 0.9, depth: 0.08, outline: () => longEar(0.2, 1.4), inner: 0.7 },
-  lop:    { fr: 'Lapin bélier', s: 0.62, tilt: 0.35, cup: 0.5, depth: 0.08, bend: 2.5, bendLen: 0.3, outline: () => longEar(0.21, 1.25), inner: 0.7 },
-  dog:    { fr: 'Chien (tombantes)', s: 0.74, tilt: 0.4, cup: 0.4, depth: 0.08, bend: 2.7, bendLen: 0.2, outline: () => longEar(0.26, 1.3, 0.55), inner: 0.72 },
-  shiba:  { fr: 'Chien (pointues)', s: 0.62, tilt: 0.35, cup: 0.6, depth: 0.1, outline: () => triEar(0.35, 0.62, 0.06, 0.09), inner: 0.6 },
-  wolf:   { fr: 'Loup', s: 0.64, tilt: 0.3, cup: 0.55, depth: 0.11, outline: () => triEar(0.36, 1.02, 0.07, 0.05), inner: 0.58, tuft: true },
-  fox:    { fr: 'Renard', s: 0.64, tilt: 0.36, cup: 0.6, depth: 0.1, outline: () => triEar(0.38, 0.98, 0.05, 0.08), inner: 0.6, tip: true },
+  cat:    { fr: 'Chat', s: 0.6, tilt: 0.38, cup: 0.5, depth: 0.09, tri: [0.32, 0.68], rows: TRI_ROWS, inner: 0.62 },
+  lynx:   { fr: 'Chat à pompons', s: 0.6, tilt: 0.32, cup: 0.5, depth: 0.09, tri: [0.32, 0.76, 0.05], rows: TRI_ROWS, inner: 0.6, tuft: true },
+  rabbit: { fr: 'Lapin', s: 0.36, tilt: 0.22, cup: 0.9, depth: 0.08, long: [0.2, 1.4], rows: LONG_ROWS, inner: 0.7 },
+  lop:    { fr: 'Lapin bélier', s: 0.62, tilt: 0.35, cup: 0.5, depth: 0.08, bend: 2.5, bendLen: 0.3, long: [0.21, 1.25], rows: LONG_ROWS, inner: 0.7 },
+  dog:    { fr: 'Chien (tombantes)', s: 0.74, tilt: 0.4, cup: 0.4, depth: 0.08, bend: 2.7, bendLen: 0.2, long: [0.26, 1.3, 0.55], rows: LONG_ROWS, inner: 0.72 },
+  shiba:  { fr: 'Chien (pointues)', s: 0.62, tilt: 0.35, cup: 0.6, depth: 0.1, tri: [0.35, 0.62, 0.06, 0.09], rows: TRI_ROWS, inner: 0.6 },
+  wolf:   { fr: 'Loup', s: 0.64, tilt: 0.3, cup: 0.55, depth: 0.11, tri: [0.36, 1.02, 0.07, 0.05], rows: TALL_ROWS, inner: 0.58, tuft: true },
+  fox:    { fr: 'Renard', s: 0.64, tilt: 0.36, cup: 0.6, depth: 0.1, tri: [0.38, 0.98, 0.05, 0.08], rows: [0, 0.3, 0.52, 0.68, 0.85, 1], inner: 0.6, tip: 0.68 },
 };
 // [suffix, label, fur, inner]
 const FURS = {
@@ -181,9 +172,9 @@ export function procItems(slot) {
     for (const [shape, g] of Object.entries(GLASSES)) {
       const keep = FRAMES_BY_SHAPE[shape];
       const ways = keep ? keep.map((k) => FRAMES.find((f) => f[0] === k)) : FRAMES;
-      for (const [suf, label, frame, lens, opacity] of ways) {
+      for (const [suf, label, frame, lens, opacity, frameTex] of ways) {
         const name = g.mono ? g.fr : `Lunettes ${g.fr[0].toLowerCase()}${g.fr.slice(1)}`;
-        out.push(item(`glasses_${shape}`, `${suf}`, `${name} · ${label}`, { kind: 'glasses', shape, frame, lens, opacity }));
+        out.push(item(`glasses_${shape}`, `${suf}`, `${name} · ${label}`, { kind: 'glasses', shape, frame, lens, opacity, frameTex }));
       }
     }
   } else if (slot === 'ears') {
@@ -218,7 +209,7 @@ function item(model, suf, fr, proc) {
 
 // ---------- builders ----------
 // mat(spec) -> THREE.Material; spec = { key, hex, label, opacity }
-// fit: glasses { headW, earZ } ; ears { surface(s) -> height of the hair at x = s }
+// fit: glasses, see buildGlasses; ears { surface(s) -> height of the hair at x = s }
 export function buildProc(proc, fit, mat) {
   if (proc.kind === 'earrings') return buildEarring(proc, mat);
   if (proc.kind === 'bracelet') return buildBracelet(proc, mat);
@@ -236,85 +227,206 @@ function extrude(outer, holes, depth, bevel) {
   g.computeVertexNormals();
   return g;
 }
-const tube = (pts, r, seg = 24) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p))), seg, r, 8, false);
+// ---------- glasses ----------
+// Low poly like the game's own (its round, sun and rimless glasses run from 130 to 300
+// triangles): a rim is a front face and an outer wall, 4 triangles a corner, its back left
+// open; lenses are flat polygons; temples and bridge are bars of 3 or 4 sides; no bevels.
+// Every face is shaded flat (facet), and small painted textures (glassTexture) carry the detail.
 
+// rim of a lens: front face from the lens outline (inner) to its offset (outer) at z = zf, and
+// the outer wall back to z = zb. uv: u round the lens, v = 0 on the inner edge, 0.5 on the
+// outer edge, 1 at the back of the wall
+function rimGeometry(inner, outer, zf, zb) {
+  const m = mesher(), n = inner.length;
+  const row = (pts, z, v) => Array.from({ length: n + 1 }, (_, i) => m.v([...pts[i % n], z], [i / n, v], 0));
+  const a = row(inner, zf, 0), b = row(outer, zf, 0.5), c = row(outer, zb, 1);
+  for (let i = 0; i < n; i++) { m.quad(a[i], b[i], b[i + 1], a[i + 1]); m.quad(b[i], c[i], c[i + 1], b[i + 1]); }
+  return m.geo();
+}
+// flat lens (or the glint painted over it) from its outline; uv = the outline's bounding box.
+// strip: the outline is a row of columns (see visor), meshed as quads from one to the next
+function lensGeometry(pts, z, strip) {
+  const [x0, x1, y0, y1] = bounds(pts), n = pts.length, pos = [], uv = [], idx = [];
+  for (const [x, y] of pts) { pos.push(x, y, z); uv.push((x - x0) / (x1 - x0), (y - y0) / (y1 - y0)); }
+  if (strip) for (let c = 0; c < n / 2 - 1; c++) idx.push(c, c + 1, n - 2 - c, c, n - 2 - c, n - 1 - c);
+  else for (const f of THREE.ShapeUtils.triangulateShape(v2(pts), [])) idx.push(...f);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+// a bar swept along a few points (temples, bridge, chain): `sides` flat faces, half sizes w
+// (sideways) and h (along up), a cap on its last point. uv: u along the bar, v round it
+function rail(points, w, h, sides = 4, up = [0, 1, 0], cap = true) {
+  const P = points.map((p) => new THREE.Vector3(...p)), m = mesher();
+  const upv = new THREE.Vector3(...up), t = new THREE.Vector3(), s = new THREE.Vector3(), q = new THREE.Vector3();
+  let len = 0;
+  const at = P.map((p, i) => (len += i ? p.distanceTo(P[i - 1]) : 0));
+  // 4 sides: a box square to `up`; 3 sides: a ridge on top
+  const a0 = sides === 4 ? Math.PI / 4 : Math.PI / 2, k = sides === 4 ? Math.SQRT2 : 1;
+  const rings = P.map((p, i) => {
+    t.subVectors(P[Math.min(i + 1, P.length - 1)], P[Math.max(i - 1, 0)]).normalize();
+    s.crossVectors(upv, t).normalize();
+    q.crossVectors(t, s);
+    return Array.from({ length: sides + 1 }, (_, j) => {
+      const a = a0 + (j / sides) * Math.PI * 2;
+      return m.v(p.clone().addScaledVector(s, Math.cos(a) * w * k).addScaledVector(q, Math.sin(a) * h * k).toArray(), [at[i] / len, j / sides], 0);
+    });
+  });
+  for (let i = 0; i + 1 < rings.length; i++) for (let j = 0; j < sides; j++) m.quad(rings[i][j], rings[i][j + 1], rings[i + 1][j + 1], rings[i + 1][j]);
+  if (cap) { const r = rings[rings.length - 1]; for (let j = 1; j + 1 < sides; j++) m.tri(r[0], r[j], r[j + 1]); }
+  return m.geo();
+}
+// where an outline is widest (largest x) at height y
+function edgeX(pts, y) {
+  let best = -Infinity;
+  pts.forEach((a, i) => {
+    const b = pts[(i + 1) % pts.length];
+    if ((a[1] - y) * (b[1] - y) > 0 || a[1] === b[1]) return;
+    best = Math.max(best, a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]));
+  });
+  return isFinite(best) ? best : bounds(pts)[1];
+}
+
+// is (x, y) inside an outline
+function inside(pts, x, y) {
+  let c = false;
+  pts.forEach((a, i) => {
+    const b = pts[(i + 1) % pts.length];
+    if ((a[1] > y) !== (b[1] > y) && x < a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1])) c = !c;
+  });
+  return c;
+}
+
+// fit (main.js procFit): eyeX half the distance between the eyes; headW half the width of the
+// face at the eyes; ear [x, y, z] where the temples rest on the ears; face(x, y) -> z of the
+// face seen from the front, side(y, z) -> its half width there (ray casts on the face model);
+// tilt of the lenses (rad, top forward). Everything is optional (the thumbnails have no head).
+const WRAP = 0.1; // the lenses are turned back by this much (rad)
+const CLEAR = 0.03; // room kept between the face and the glasses
+const NOSE = 0.22, NOSE_SINK = 0.1; // half width of the nose, and how deep a rim may sink into it
 function buildGlasses(p, fit, mat) {
   const g = GLASSES[p.shape];
   const group = new THREE.Group();
   const meshes = [];
-  const frameM = mat({ key: 'proc:monture', hex: p.frame, label: 'Monture' });
-  const lensM = mat({ key: 'proc:verres', hex: p.lens, label: 'Verres', opacity: p.opacity });
-  const add = (geo, m, parent = group) => { const o = new THREE.Mesh(geo, m); parent.add(o); meshes.push(o); return o; };
-  const headW = fit.headW ?? 1.05, earZ = fit.earZ ?? -1.0;
+  const frameM = mat({ key: 'proc:monture', hex: p.frame, label: 'Monture', tex: p.frameTex || 'glass-frame' });
+  const lensM = mat({ key: 'proc:verres', hex: p.lens, label: 'Verres', opacity: p.opacity, tex: 'glass-lens' });
+  // the painted reflection: its own layer just over the lens, so it stays white on dark lenses
+  const glintM = mat({ key: 'proc:reflet', hex: '#ffffff', label: 'Reflets des verres', opacity: 0.99, tex: 'glass-glint' });
+  const parts = { frame: [], temple: [], lens: [], glint: [] };
+  const headW = fit.headW ?? 1.05;
   const t = g.t, depth = Math.max(0.035, t * 0.7);
   const y0 = g.y || 0;
-  const wrap = 0.1;
   const lensPts = ccw(g.lens());
+  const [bx0, bx1, by0, by1] = bounds(lensPts); // right lens: outer edge = +x
   // lens centres follow the eyes when they are set wider than the model's default
-  const cx = Math.max(g.cx || 0, Math.min(fit.eyeX || 0, 0.62));
-  let hingeY = 0.05, outerX, innerX;
-
-  const sides = g.single ? [0] : g.mono ? [1] : [1, -1];
-  for (const sx of sides) {
-    const lg = new THREE.Group();
+  const cx = g.single ? 0 : Math.max(g.cx || 0, Math.min(fit.eyeX || 0, 0.62));
+  // frame width at every corner: the brow bar covers the top of the lens
+  const width = lensPts.map(([, y]) => (g.brow && y > by1 * 0.15 ? g.brow : g.brow && y > -0.02 ? (g.brow + t) / 2 : t));
+  const rimPts = offset(lensPts, width);
+  const hingeY = g.single ? by1 * 0.4 : by1 * 0.55; // in the lens's own frame
+  const hingeX = edgeX(rimPts, hingeY);
+  const zLens = t > 0 ? depth / 2 - 0.006 : 0;
+  const r = Math.max(0.014, t * 0.32); // half thickness of the bars
+  // lens frame -> head frame: turned back (WRAP), tilted, moved in front of its eye
+  let push = 0;
+  const place = (sx) => new THREE.Matrix4().makeTranslation(sx * cx, y0, push)
+    .multiply(new THREE.Matrix4().makeRotationY(g.single ? 0 : sx * WRAP))
+    .multiply(new THREE.Matrix4().makeRotationX(fit.tilt || 0));
+  // a point of the right lens's frame in the head frame (the visor wraps round the face:
+  // its z falls with x squared)
+  const at = (x, y, z = 0) => new THREE.Vector3(x, y, z - (g.bend || 0) * x * x).applyMatrix4(place(1)).toArray();
+  if (fit.face) {
+    // clear of the face: the glasses come forward until the corners of the rims, a few points
+    // inside the lenses and the bridge are all in front of it
+    const pts = rimPts.map(([x, y]) => at(x, y, -depth / 2));
+    for (let i = 1; i < 5; i++) for (let j = 1; j < 4; j++) {
+      const x = bx0 + (bx1 - bx0) * i / 5, y = by0 + (by1 - by0) * j / 4;
+      if (inside(lensPts, x, y)) pts.push(at(x, y, -depth / 2));
+    }
+    for (const [x, y, z] of pts) {
+      // beside the nose the rims may sink into it a little: they rest on it
+      const room = Math.abs(x) < NOSE ? CLEAR - NOSE_SINK : CLEAR;
+      for (const sx of g.single || g.mono ? [1] : [1, -1]) push = Math.max(push, fit.face(sx * x, y) + room - z);
+    }
+    if (!g.single && !g.mono) push = Math.max(push, fit.face(0, y0 + 0.11) + CLEAR / 2 - (0.03 - r * 1.1));
+    push = Math.min(push, 0.3);
+  }
+  group.userData.push = push; // console debugging
+  const wrap = (geo) => {
+    if (!g.bend) return geo;
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) pos.setZ(i, pos.getZ(i) - g.bend * pos.getX(i) ** 2);
+    return geo;
+  };
+  for (const sx of g.single || g.mono ? [1] : [1, -1]) {
     const pts = sx < 0 ? ccw(map(lensPts, (x, y) => [-x, y])) : lensPts;
-    if (t > 0) {
-      const outer = offset(pts, t);
-      add(extrude(outer, [pts], depth, 0.006), frameM, lg);
-      if (g.brow) {
-        // thick bar over the top half of the lens (browline / clubmaster)
-        const top = pts.map((q, i) => [q, offset(pts, g.brow)[i]]).filter(([q]) => q[1] > bounds(pts)[3] * 0.15);
-        const band = [...top.map(([, o]) => o), ...top.map(([q]) => q).reverse()];
-        add(extrude(band, [], depth * 1.5, 0.008), frameM, lg).position.z = 0.004;
-      }
-    }
-    const lens = add(new THREE.ShapeGeometry(new THREE.Shape(v2(pts)), 4), lensM, lg);
-    lens.renderOrder = 2;
-    const [bx0, bx1, , by1] = bounds(lensPts); // right lens: outer edge = +x
-    if (g.single) {
-      lg.position.set(0, y0, 0);
-      outerX = bx1 + t; innerX = 0; hingeY = by1 * 0.4;
-    } else {
-      lg.position.set(sx * cx, y0, 0);
-      lg.rotation.y = sx * wrap;
-      outerX = cx + bx1 + t;
-      innerX = cx + bx0 - t * 0.3;
-      hingeY = y0 + by1 * 0.55;
-    }
-    group.add(lg);
+    const M = place(sx);
+    const put = (list, geo) => list.push(facet(wrap(geo)).applyMatrix4(M));
+    if (t > 0) put(parts.frame, rimGeometry(pts, offset(pts, sx < 0 ? width.slice().reverse() : width), depth / 2, -depth / 2));
+    put(parts.lens, lensGeometry(pts, zLens, g.single));
+    put(parts.glint, lensGeometry(pts, zLens + 0.004, g.single));
   }
-  const r = Math.max(0.014, t * 0.32);
-  // bridge
-  if (!g.single && !g.mono) {
-    const by = (g.y || 0) + 0.06;
-    add(tube([[innerX, by, 0], [innerX * 0.5, by + 0.04, 0.025], [0, by + 0.06, 0.035], [-innerX * 0.5, by + 0.04, 0.025], [-innerX, by, 0]], r * 1.1, 16), frameM);
-  }
-  // temples (or a strap for the visor, a chain for the monocle)
+  const hinge = at(hingeX - 0.01, hingeY, -depth / 4);
+  // where the temples rest on the ears
   const W = Math.max(headW + 0.06, 0.9);
+  const ear = fit.ear || [W, hinge[1], -1.0];
+  const earX = Math.max(ear[0], hinge[0] - 0.1), earY = Math.max(hinge[1] - 0.15, Math.min(hinge[1] + 0.4, ear[1]));
   if (g.single) {
-    // elastic strap around the head, from one side of the visor to the other
-    const pts = [];
-    for (let k = 0; k <= 24; k++) {
-      const a = (k / 24) * Math.PI;
-      pts.push([Math.cos(a) * W, 0, -Math.sin(a) * (-earZ + 0.9) - 0.02]);
+    // elastic strap round the head, from one side of the visor to the other: a ribbon
+    const m = mesher(), n = 8, back = -ear[2] + 0.9, row = [];
+    for (let k = 0; k <= n; k++) {
+      const a = (k / n) * Math.PI, e = Math.abs(Math.cos(a)) ** 3; // the ends meet the visor
+      const x = Math.cos(a) * (e * hinge[0] + (1 - e) * Math.max(earX + 0.12, hinge[0])), z = hinge[2] - Math.sin(a) * (back + hinge[2]);
+      row.push([m.v([x, hinge[1] - 0.085, z], [k / n, 0.06], 0), m.v([x, hinge[1] + 0.085, z], [k / n, 0.44], 0)]);
     }
-    const strap = add(tube(pts, 0.045, 48), frameM);
-    strap.scale.y = 2.2;
-    strap.position.y = hingeY;
+    for (let k = 0; k < n; k++) m.quad(row[k][0], row[k + 1][0], row[k + 1][1], row[k][1]);
+    parts.temple.push(facet(m.geo()));
   } else if (g.mono) {
-    const x0 = cx + 0.25, bot = -0.25;
-    add(tube([[x0 * 0.98, bot * 0.4, 0], [x0 + 0.05, -0.45, -0.05], [W * 0.9, -0.85, -0.35], [W, -1.15, -0.7]], 0.012, 30), frameM);
+    // a fine chain from the monocle down to the collar
+    parts.temple.push(facet(rail([[hinge[0], y0 - 0.1, push], [hinge[0] + 0.07, y0 - 0.45, push - 0.05], [W * 0.9, y0 - 0.85, -0.35], [W, y0 - 1.15, -0.7]], 0.012, 0.012, 3, [0, 0, 1], false)));
   } else {
+    // bridge: a low arch between the lenses
+    const inner = at(bx0 - t * 0.3, 0.06);
+    parts.frame.push(facet(rail([inner, [0, inner[1] + 0.05, inner[2] + 0.03], [-inner[0], inner[1], inner[2]]], r * 1.1, r * 1.1, 3, [0, 1, 0], false)));
+    // temples: straight to the ears (round the side of the face where it is in the way), a
+    // short drop behind them
+    // a point of the temple, moved out of the face where the face is in the way (by `most` at most)
+    const clear = ([x, y, z], most) => [fit.side ? Math.max(x, Math.min(fit.side(y, z) + CLEAR, x + most)) : x, y, z];
+    // the bar lies on top of the ear: its lower edge, not its middle, is at the ear's top,
+    // and it goes up a little more while an ear (a step out of the skull) is still under it
+    const h = r * 1.3, w = r * 0.8;
+    let restY = earY + h + 0.01;
+    if (fit.side) for (let k = 0; k < 6 && fit.side(restY - h - 0.03, ear[2]) + CLEAR + w - earX > 0.06; k++) restY += 0.03;
+    const rest = [fit.side ? Math.max(earX, Math.min(fit.side(restY - h, ear[2]) + CLEAR + w, earX + 0.1)) : earX, restY, ear[2]];
+    const mid = clear([0, 1, 2].map((k) => (hinge[k] + rest[k]) / 2), 0.25);
+    const way = mid[0] > (hinge[0] + rest[0]) / 2 ? [mid] : [];
+    // the tip follows the skull behind the ear instead of sinking into it
+    const tip = [rest[0] - 0.03, earY - 0.1, ear[2] - 0.15];
+    if (fit.side) {
+      // the face beside the tip, down to its lower edge and a little toward the ear; the tip
+      // goes further back while the ear is still beside it, then out of what is left
+      const beside = (z) => Math.max(...[0, h].flatMap((dy) => [0, 0.05].map((dz) => fit.side(tip[1] - dy, z + dz)))) + CLEAR + w;
+      for (let k = 0; k < 3 && beside(tip[2]) - tip[0] > 0.06; k++) tip[2] -= 0.05;
+      tip[0] = Math.max(tip[0], Math.min(beside(tip[2]), tip[0] + 0.15));
+    }
     for (const sx of [1, -1]) {
-      const x0 = outerX * Math.cos(wrap) - 0.01;
-      const z0 = -outerX * Math.sin(wrap) * 0.6;
-      const xs = Math.max(x0, W);
-      add(tube([
-        [sx * x0, hingeY, z0], [sx * (xs + 0.01), hingeY, z0 - 0.12], [sx * (xs + 0.02), hingeY - 0.01, earZ * 0.55],
-        [sx * (xs + 0.01), hingeY - 0.04, earZ], [sx * (xs - 0.04), hingeY - 0.22, earZ - 0.16],
-      ], r, 30), frameM);
+      parts.temple.push(facet(rail([hinge, ...way, rest, tip].map(([x, y, z]) => [sx * x, y, z]), r * 0.8, r * 1.3)));
     }
   }
+  const add = (list, m, order) => {
+    if (!list.length) return null;
+    const o = new THREE.Mesh(list.length > 1 ? mergeGeometries(list) : list[0], m);
+    if (order) o.renderOrder = order;
+    group.add(o); meshes.push(o);
+    return o;
+  };
+  add(parts.frame, frameM);
+  const temples = add(parts.temple, frameM);
+  if (temples) temples.userData.temple = true; // left out of the thumbnails' framing
+  add(parts.lens, lensM, 2);
+  add(parts.glint, glintM, 3);
   return { group, meshes };
 }
 
@@ -338,49 +450,193 @@ function cup(geo, k) {
   geo.computeVertexNormals();
 }
 
+// half width w(t), centre c(t) and length of an ear, t = 0 at the base, 1 at the tip
+function earProfile(e) {
+  if (e.tri) {
+    const [bw, h, tipX = 0.03, bulge = 0.06] = e.tri;
+    return { len: h, w: (t) => bw * (1 - t) + 2 * bulge * t * (1 - t), c: (t) => tipX * t };
+  }
+  const [bw, len, pinch = 0.5] = e.long;
+  return {
+    len, c: () => 0,
+    w: (t) => {
+      const f = Math.min(1, t / 0.35);
+      return bw * Math.sqrt(Math.max(0, 1 - (2 * t - 1) ** 2)) * (pinch + (1 - pinch) * f * f * (3 - 2 * f));
+    },
+  };
+}
+// rows of the grid: the ear's own, a few more where it bends, one where the dark tip starts
+function earRows(e, len) {
+  const rows = [...e.rows];
+  if (e.bend) for (let k = 1; k <= 4; k++) rows.push((k / 4) * e.bendLen / len);
+  if (e.tip) rows.push(e.tip);
+  rows.sort((a, b) => a - b);
+  return rows.filter((t, i) => i === 0 || t - rows[i - 1] > 0.02 || t === 1);
+}
+// One ear: { fur, inner, tip } indexed geometries, x across, y along the ear, front = +z.
+// Columns: back at u = -1, -0.5, 0, 0.5, 1; front at u = -1, -k, 0, k, 1 (k = edge of the
+// inside). The front is hollow: the inside sits behind the fur rim. uv: u across, v along.
+// el, ew: length and width factors (user adjustment)
+function earGeometry(e, el = 1, ew = 1) {
+  const P0 = earProfile(e);
+  const P = { len: P0.len * el, w: (t) => P0.w(t) * ew, c: (t) => P0.c(t) * ew };
+  const T = earRows(e, P.len), n = T.length, k = e.inner;
+  const tipRow = e.tip ? T.indexOf(e.tip) : n - 1;
+  const innerEnd = Math.min(n - 2, tipRow);
+  const th = (t) => e.depth * (1 - 0.55 * t);
+  const FU = [-1, -k, 0, k, 1], BU = [-1, -0.5, 0, 0.5, 1];
+  // the inside narrows to a point at its top row
+  const front = (i, j) => {
+    const t = T[i], h = th(t), u = i === innerEnd && j % 2 ? FU[j] * 0.3 : FU[j];
+    return [P.c(t) + u * P.w(t), t * P.len, [h / 2, h * 0.3, -h * 0.15, h * 0.3, h / 2][j]];
+  };
+  const back = (i, j) => { const t = T[i], h = th(t); return [P.c(t) + BU[j] * P.w(t), t * P.len, -h / 2 - h * 0.35 * (1 - BU[j] ** 2)]; };
+  const parts = { fur: mesher(), inner: mesher(), tip: e.tip ? mesher() : null };
+  // a patch of the grid: rows r0..r1, columns cols; pt(i, j) -> position, uv(i, j) -> uv
+  const patch = (m, r0, r1, cols, pt, uv, flip) => {
+    if (!m || r1 <= r0) return;
+    const id = [];
+    for (let i = r0; i <= r1; i++) id.push(cols.map((j) => m.v(pt(i, j), uv(i, j), T[i])));
+    for (let a = 0; a < r1 - r0; a++) for (let b = 0; b < cols.length - 1; b++) {
+      const q = [id[a][b], id[a][b + 1], id[a + 1][b + 1], id[a + 1][b]];
+      if (flip) q.reverse();
+      m.quad(...q);
+    }
+  };
+  // fur below the tip, dark tip above it (fox), same layout
+  const split = (cols, pt, uv, flip) => {
+    patch(parts.fur, 0, tipRow, cols, pt, uv, flip);
+    patch(parts.tip, tipRow, n - 1, cols, pt, uv, flip);
+  };
+  const uvAt = (U) => (i, j) => [(U[j] + 1) / 2, T[i]];
+  split([0, 1, 2, 3, 4], back, uvAt(BU), true);
+  split([0, 1], front, uvAt(FU), false);
+  split([3, 4], front, uvAt(FU), false);
+  // the middle of the front: inside up to innerEnd, fur (or tip) above
+  patch(parts.inner, 0, innerEnd, [1, 2, 3], front, (i, j) => [(FU[j] / k + 1) / 2, T[i] / T[innerEnd]], false);
+  patch(parts.fur, innerEnd, tipRow, [1, 2, 3], front, uvAt(FU), false);
+  patch(parts.tip, Math.max(innerEnd, tipRow), n - 1, [1, 2, 3], front, uvAt(FU), false);
+  // the edges: front rim to back rim
+  for (const [j, flip] of [[0, true], [4, false]]) {
+    split([0, 1], (i, c) => (c ? back(i, j) : front(i, j)), (i, c) => [j / 4 + (c ? (j ? -0.04 : 0.04) : 0), T[i]], flip);
+  }
+  return { fur: parts.fur.geo(), inner: parts.inner.geo(), tip: parts.tip?.geo(), len: P.len, tipX: P.c(1) };
+}
+function mesher() {
+  const pos = [], uv = [], idx = [], ts = [];
+  return {
+    v(p, q, t) { pos.push(...p); uv.push(...q); ts.push(t); return pos.length / 3 - 1; },
+    quad(a, b, c, d) { idx.push(a, b, c, a, c, d); },
+    tri(a, b, c) { idx.push(a, b, c); },
+    geo() {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.userData.t = ts; // place along the ear of every vertex (0 = base), for conform()
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      return g;
+    },
+  };
+}
+
+// how deep the base of an ear goes into the hair
+const SINK = 0.07;
+// The base of the ear follows the hair under it: each vertex of the base row moves up or down
+// (in the head frame) to sit SINK under the hair right below it; the rows above move with the
+// nearest base vertex, less and less up to t = 0.3, so the ear keeps its shape.
+// height(x, z) -> height of the hair, -Infinity where there is none.
+function conform(group, ear, height, sink = SINK) {
+  group.updateMatrixWorld(true);
+  const v = new THREE.Vector3(), d = new THREE.Vector3();
+  for (const m of ear.children) {
+    const ts = m.geometry.userData.t;
+    if (!ts) continue;
+    const pos = m.geometry.attributes.position;
+    const inv = new THREE.Matrix3().setFromMatrix4(m.matrixWorld).invert();
+    // base row: local position and its move in the head frame
+    const base = [];
+    for (let i = 0; i < pos.count; i++) {
+      if (ts[i] !== 0) continue;
+      v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+      const h = height(v.x, v.z);
+      base.push([pos.getX(i), pos.getZ(i), isFinite(h) ? Math.max(-0.25, Math.min(0.15, h - sink - v.y)) : 0]);
+    }
+    if (!base.length) continue;
+    for (let i = 0; i < pos.count; i++) {
+      const w = Math.max(0, 1 - ts[i] / 0.3);
+      if (!w) continue;
+      const x = pos.getX(i), z = pos.getZ(i);
+      let best = base[0], bd = Infinity;
+      for (const b of base) { const dd = (b[0] - x) ** 2 + (b[1] - z) ** 2; if (dd < bd) { bd = dd; best = b; } }
+      d.set(0, best[2] * w, 0).applyMatrix3(inv);
+      pos.setXYZ(i, x + d.x, pos.getY(i) + d.y, z + d.z);
+    }
+    pos.needsUpdate = true;
+    m.geometry.computeVertexNormals();
+    m.geometry.computeBoundingSphere();
+  }
+}
+
+// fold the top of the ear (above 55 % of its length) forward (a > 0) or back, over a short hinge
+function fold(geo, a, len) {
+  if (!a) return;
+  const y0 = 0.55 * len, pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i), z = pos.getZ(i);
+    if (y <= y0) continue;
+    const f = Math.min(1, (y - y0) / (0.3 * len)), th = a * f * f * (3 - 2 * f);
+    pos.setXYZ(i, pos.getX(i), y0 + (y - y0) * Math.cos(th) - z * Math.sin(th), (y - y0) * Math.sin(th) + z * Math.cos(th));
+  }
+  geo.computeVertexNormals();
+}
+
+// fit.adj: the user's adjustment (main.js ADJUST_BY_KIND.ears): ex spread, ed sink, et lean,
+// ep pitch, ey turn, el length, ew width, ef fold of the tip, ec hollow, flat (base not fitted
+// to the hair), onlySign (1 or -1: only the ear on that side of x)
 function buildEars(p, fit, mat) {
   const e = EARS[p.type];
+  const A = fit.adj || {};
   const group = new THREE.Group();
   const meshes = [];
-  const furM = mat(p.fur === 'hair' ? { key: 'hair', hex: fit.hairHex || '#6a4128', label: 'Fourrure' } : { key: 'proc:fourrure', hex: p.fur, label: 'Fourrure' });
-  const innerM = mat({ key: 'proc:interieur', hex: p.inner, label: 'Intérieur des oreilles' });
-  const tipM = e.tip ? mat({ key: 'proc:pointe', hex: '#1c1a1d', label: 'Pointe des oreilles' }) : null;
-  const outline = e.outline();
-  const [, , , top] = bounds(outline);
+  const furM = mat(p.fur === 'hair' ? { key: 'hair', hex: fit.hairHex || '#6a4128', label: 'Fourrure', tex: 'ear-fur' } : { key: 'proc:fourrure', hex: p.fur, label: 'Fourrure', tex: 'ear-fur' });
+  const innerM = mat({ key: 'proc:interieur', hex: p.inner, label: 'Intérieur des oreilles', tex: 'ear-inner' });
+  const tipM = e.tip ? mat({ key: 'proc:pointe', hex: '#1c1a1d', label: 'Pointe des oreilles', tex: 'ear-tip' }) : null;
   const make = () => {
     const ear = new THREE.Group();
-    const outer = extrude(outline, [], e.depth, 0.03);
-    cup(outer, e.cup * 0.25); bend(outer, e.bend, e.bendLen);
-    const o = new THREE.Mesh(outer, furM); ear.add(o); meshes.push(o);
-    // inside of the ear: a smaller copy, slightly in front, lifted from the base
-    const ins = map(outline, (x, y) => [x * e.inner, 0.06 + y * (e.inner + 0.15)]).filter(([, y]) => y <= top * 0.95);
-    const ig = extrude(ins, [], 0.02, 0.01);
-    ig.translate(0, 0, e.depth / 2 + 0.015);
-    cup(ig, e.cup * 0.25); bend(ig, e.bend, e.bendLen);
-    const im = new THREE.Mesh(ig, innerM); ear.add(im); meshes.push(im);
-    if (e.tip) {
-      // dark tips (fox): the top quarter of the outline, a little proud of the fur
-      const tipPts = outline.filter(([, y]) => y > top * 0.68);
-      const tg = extrude([...tipPts, [0, top * 0.66]], [], e.depth + 0.012, 0.03);
-      cup(tg, e.cup * 0.25);
-      const tm = new THREE.Mesh(tg, tipM); ear.add(tm); meshes.push(tm);
-    }
+    const g = earGeometry(e, A.el ?? 1, A.ew ?? 1);
+    const add = (geo, m) => {
+      fold(geo, A.ef || 0, g.len);
+      cup(geo, e.cup * 0.25 * (A.ec ?? 1)); bend(geo, e.bend, e.bendLen);
+      const o = new THREE.Mesh(geo, m); ear.add(o); meshes.push(o);
+    };
+    add(g.fur, furM);
+    add(g.inner, innerM);
+    if (g.tip) add(g.tip, tipM);
     if (e.tuft) {
-      // a little tuft of fur on the tip
-      const tg = new THREE.ConeGeometry(0.035, 0.18, 6);
-      tg.translate(0, top + 0.07, 0);
-      const tm = new THREE.Mesh(tg, furM); ear.add(tm); meshes.push(tm);
+      // a little tuft of fur on the tip: a 3-sided spike
+      const tg = new THREE.ConeGeometry(0.04, 0.2, 3);
+      tg.translate(g.tipX, g.len + 0.08, 0);
+      fold(tg, A.ef || 0, g.len);
+      const tm = new THREE.Mesh(tg, tipM || furM); ear.add(tm); meshes.push(tm);
     }
     return ear;
   };
-  for (const sx of [1, -1]) {
-    const s = e.s;
+  const sides = A.onlySign ? [A.onlySign] : [1, -1];
+  const sink = SINK + (A.ed || 0);
+  for (const sx of sides) {
+    const s = Math.max(0.05, e.s + (A.ex || 0));
+    const surf = (x) => (fit.surface ? fit.surface(x) : 0);
     const pivot = new THREE.Group();
-    // base sunk a little into the hair, where the hair is at this distance from the middle
-    pivot.position.set(sx * s, (fit.surface ? fit.surface(s) : 0) - 0.1, -0.05);
+    // base on the hair, where the hair is at this distance from the middle
+    pivot.position.set(sx * s, surf(s) - sink, -0.05);
     pivot.scale.x = sx;
     const ear = make();
-    ear.rotation.set(-0.12, 0.35, -e.tilt, 'YXZ');
+    // standing ears lean out with the slope of the hair under them (half their own lean, half
+    // square to the hair); hanging ears keep their own lean
+    const slope = Math.atan(-(surf(s + 0.08) - surf(s - 0.08)) / 0.16);
+    const tilt = (e.bend ? e.tilt : Math.max(0.1, Math.min(0.85, 0.5 * e.tilt + 0.5 * slope))) + (A.et || 0);
+    ear.rotation.set(-0.12 - (A.ep || 0), 0.35 + (A.ey || 0), -tilt, 'YXZ');
     pivot.add(ear);
     group.add(pivot);
     if (e.bend && fit.side) {
@@ -399,6 +655,7 @@ function buildEars(p, fit, mat) {
         if (need > inner) pivot.position.x += sx * Math.min(need - inner, 0.4);
       }
     }
+    if (!A.flat) conform(group, ear, fit.height || ((x) => surf(Math.abs(x))), sink);
   }
   return { group, meshes };
 }
@@ -629,19 +886,22 @@ function buildPiercing(p, fit, mat) {
   // Low poly like the game's own jewellery (Kaz's hoops: 6 sides, 3-sided wire, 36 triangles,
   // flat facets): about 20 to 60 triangles a jewel, every face shaded flat.
   const bead = (r, x, y, z) => new THREE.OctahedronGeometry(r, 0).translate(x, y, z);
+  // jewels drawn bigger than life: at the game's scale a true-size stud is a few pixels
+  const K = 1.6;
   const jewel = (kind, dx = 0) => {
     if (kind === 'stud') {
-      add(facet(new THREE.CylinderGeometry(0.028, 0.028, 0.012, 6).rotateX(Math.PI / 2).translate(dx, 0, 0.004)), metalM);
-      add(facet(bead(0.022, dx, 0, 0.014).scale(1, 1, 0.8)), stoneM);
+      add(facet(new THREE.CylinderGeometry(0.028 * K, 0.028 * K, 0.012 * K, 6).rotateX(Math.PI / 2).translate(dx, 0, 0.006 * K)), metalM);
+      add(facet(bead(0.022 * K, dx, 0, 0.014 * K).scale(1, 1, 0.8)), stoneM);
     } else if (kind === 'ring') {
-      const R = fit.ring || 0.042; // ring radius: smaller where the spot is small (septum)
-      add(facet(new THREE.TorusGeometry(R, R * 0.19, 3, 8).rotateY(Math.PI / 2).translate(dx, 0.012 - R, 0)), metalM);
-      add(facet(bead(R / 3, dx, 0.012 - 2 * R, 0)), stoneM);
+      const R = (fit.ring || 0.042) * K; // ring radius: smaller where the spot is small (septum)
+      const top = 0.012 * K + (fit.lift || 0); // lift: the ring rides up over an edge (the lip)
+      add(facet(new THREE.TorusGeometry(R, R * 0.22, 3, 8).rotateY(Math.PI / 2).translate(dx, top - R, 0)), metalM);
+      add(facet(bead(R / 3, dx, top - 2 * R, 0)), stoneM);
     } else {
       const len = fit.len || 0.12;
-      add(facet(new THREE.CylinderGeometry(0.006, 0.006, len, 4, 1, true).rotateX(Math.PI / 2).translate(dx, 0, 0)), metalM);
-      add(facet(bead(0.018, dx, 0, len / 2)), stoneM);
-      add(facet(bead(0.018, dx, 0, -len / 2)), stoneM);
+      add(facet(new THREE.CylinderGeometry(0.006 * K, 0.006 * K, len, 4, 1, true).rotateX(Math.PI / 2).translate(dx, 0, 0)), metalM);
+      add(facet(bead(0.018 * K, dx, 0, len / 2)), stoneM);
+      add(facet(bead(0.018 * K, dx, 0, -len / 2)), stoneM);
     }
   };
   if (fit.jewel) jewel(fit.jewel);
@@ -656,6 +916,8 @@ function buildPiercing(p, fit, mat) {
 const jewelTex = new Map();
 export function jewelTexture(kind) {
   if (jewelTex.has(kind)) return jewelTex.get(kind);
+  if (kind.startsWith('ear-')) { const t = earTexture(kind); jewelTex.set(kind, t); return t; }
+  if (kind.startsWith('glass-')) { const t = glassTexture(kind); jewelTex.set(kind, t); return t; }
   const S = 32, c = document.createElement('canvas');
   c.width = c.height = S;
   const g = c.getContext('2d');
@@ -687,5 +949,117 @@ export function jewelTexture(kind) {
   t.generateMipmaps = false;
   t.minFilter = THREE.LinearFilter;
   jewelTex.set(kind, t);
+  return t;
+}
+
+// ---------- small painted textures for the glasses ----------
+// 32 x 32, as low as the game's (it paints a whole pair of glasses on 64 x 64), bilinear like
+// every texture of the viewer. Greys that the material colour tints, except the glint.
+// glass-frame: v = 0 .. 0.5 is the front of the rim, from the lens out (dark edging on both
+//   sides, a bright streak between them, two painted glints along u), 0.5 .. 1 its wall, in
+//   shadow; a bar (temple, bridge) wraps the whole of v, so it gets a lit top and a dark side.
+// glass-shell: the same over tortoiseshell blotches.
+// glass-lens: darker at the top, a soft light at the bottom (u, v = the lens's bounding box).
+// glass-glint: white, alpha only: two slanted streaks at the top left, a dot at the bottom right.
+function glassTexture(kind) {
+  const S = 32, data = new Uint8Array(S * S * 4);
+  const rand = rng(kind.length * 389 + 11);
+  // tortoiseshell: soft dark blobs, wrapped along u
+  const blobs = Array.from({ length: 9 }, () => [rand(), rand(), 0.07 + rand() * 0.09, 0.05 + rand() * 0.07]);
+  const bump = (x, c, w) => Math.exp(-(((x - c) / w) ** 2));
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = (x + 0.5) / S, v = (y + 0.5) / S; // DataTexture: row 0 is v = 0
+    let l = 1, a = 1;
+    if (kind === 'glass-lens') {
+      l = 0.72 + 0.2 * (1 - v) + 0.12 * bump(v, 0.12, 0.14) * bump(u, 0.55, 0.3);
+    } else if (kind === 'glass-glint') {
+      const d = u + (1 - v), e = Math.abs(u - (1 - v)); // across and along the streaks
+      a = e > 0.42 ? 0 : d > 0.44 && d < 0.58 ? 0.85 : d > 0.66 && d < 0.72 ? 0.6 : 0;
+      if (Math.hypot(u - 0.74, v - 0.26) < 0.05) a = 0.55;
+    } else {
+      const f = v / 0.5;
+      l = v < 0.5
+        ? 0.84 + 0.16 * bump(f, 0.4, 0.2) - 0.24 * Math.max(0, 1 - f / 0.16) - 0.3 * Math.max(0, (f - 0.82) / 0.18)
+          + 0.14 * bump(f, 0.4, 0.25) * (bump(u, 0.3, 0.05) + 0.7 * bump(u, 0.82, 0.03))
+        : 0.6 - 0.16 * (v - 0.5) / 0.5;
+      if (kind === 'glass-shell') {
+        let b = 0;
+        for (const [bu, bv, wu, wv] of blobs) for (const o of [-1, 0, 1]) b += bump(u, bu + o, wu) * bump(v, bv, wv);
+        l *= 1 - 0.68 * Math.min(1, b * 1.3);
+      }
+      l += (rand() - 0.5) * 0.04;
+    }
+    const i = (y * S + x) * 4;
+    data[i] = data[i + 1] = data[i + 2] = Math.round(Math.max(0, Math.min(1, l)) * 255);
+    data[i + 3] = Math.round(a * 255);
+  }
+  // a DataTexture, not a canvas: a canvas would darken the white of the clear texels
+  const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = t.minFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
+// ---------- small painted textures for the animal ears ----------
+// 32 x 64 greys that the material colour tints, u across the ear, v along it (base at the
+// bottom). fur: shadow at the base and on the edges, strands of fur drawn as short strokes
+// leaning toward the tip; inner: dark hollow toward the base, shadow under the rim, pale
+// tufts growing in from the sides; tip: the fur, darker where it meets it.
+function earTexture(kind) {
+  const W = 32, H = 64, c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const img = g.createImageData(W, H);
+  const rand = rng(kind.length * 977 + kind.charCodeAt(4));
+  const L = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const u = (x + 0.5) / W, v = 1 - (y + 0.5) / H, e = Math.abs(2 * u - 1);
+    let l;
+    if (kind === 'ear-inner') {
+      l = 0.97 - 0.34 * Math.exp(-(((u - 0.5) / 0.2) ** 2)) * (1 - v) ** 1.3
+        - 0.2 * Math.exp(-((Math.min(u, 1 - u) / 0.1) ** 2)) - 0.08 * Math.max(0, v - 0.8) / 0.2;
+    } else {
+      l = 0.92 - 0.26 * Math.max(0, 1 - v / 0.22) - 0.2 * e ** 4 + 0.05 * Math.exp(-(((u - 0.5) / 0.25) ** 2)) * v;
+      if (kind === 'ear-tip') l -= 0.16 * Math.max(0, 1 - v / 0.2); // darker against the fur below
+    }
+    L[y * W + x] = l + (rand() - 0.5) * 0.04;
+  }
+  // a stroke: from (u, v), n pixels, step (du, dv) in pixels, adds dl (fading toward its end)
+  const stroke = (u, v, n, du, dv, dl, wide = false) => {
+    let x = u * W, y = (1 - v) * H;
+    for (let s = 0; s < n; s++, x += du, y -= dv) {
+      const xi = Math.floor(x), yi = Math.floor(y);
+      if (xi < 0 || xi >= W || yi < 0 || yi >= H) break;
+      const a = dl * (1 - 0.5 * s / n);
+      L[yi * W + xi] += a;
+      if (wide && xi + 1 < W) L[yi * W + xi + 1] += a * 0.6;
+    }
+  };
+  if (kind === 'ear-inner') {
+    // tufts from both sides, growing inward and up
+    for (let s = 0; s < 18; s++) {
+      const side = s % 2 ? 1 : -1, v = 0.04 + rand() * 0.62;
+      stroke(side > 0 ? 0.02 + rand() * 0.1 : 0.88 + rand() * 0.1, v, 6 + Math.floor(rand() * 7), side * (0.55 + rand() * 0.3), 0.8 + rand() * 0.4, 0.3, true);
+    }
+  } else {
+    // strands: dark and light, leaning toward the middle as they go up
+    for (let s = 0; s < 46; s++) {
+      const u = rand(), v = rand() * 0.95, dark = rand() < 0.6;
+      stroke(u, v, 5 + Math.floor(rand() * 9), (0.5 - u) * 0.35 + (rand() - 0.5) * 0.2, 1, dark ? -0.2 : 0.12, rand() < 0.4);
+    }
+  }
+  for (let i = 0; i < W * H; i++) {
+    const l = Math.round(Math.max(0, Math.min(1, L[i])) * 255);
+    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = l;
+    img.data[i * 4 + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  t.generateMipmaps = false;
+  t.minFilter = THREE.LinearFilter;
   return t;
 }

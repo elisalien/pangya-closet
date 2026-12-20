@@ -8,8 +8,11 @@
 // The stamps are painted here in the game's style: soft gradients, warm brown outlines,
 // white highlights, at about the texel density of the game's face textures.
 import * as THREE from 'three';
+import { TATTOO_STAMPS, COLOUR_STAMPS, TATTOOS, TATTOO_ZONES, INKS } from './tattoos.js?v=2';
 
-export const MAX_DECALS = 16;
+// tattoos of the whole body take a dozen: 32 vec3/vec4 x 7 arrays stays well under the
+// fragment uniform limit of desktop GPUs (1024 vectors)
+export const MAX_DECALS = 32;
 
 // ---------- stamps (painted once into one atlas) ----------
 function rng(seed) {
@@ -289,6 +292,8 @@ for (const st of BAND_STYLES) {
   STAMPS['band_' + st.id] = [176, 64, 'paint', (g, w, h) => drawBandage(g, w, h, st)];
   STAMPS['cross_' + st.id] = [128, 128, 'paint', (g, w, h) => drawCross(g, w, h, st)];
 }
+// tattoos (tattoos.js): painted at 1x, they are low-res on purpose
+for (const [name, [w, h, draw, lo]] of Object.entries(TATTOO_STAMPS)) STAMPS[name] = [w, h, 'ink', draw, lo, 1];
 
 const ATLAS = 2048;
 // every stamp is painted small then magnified (soft texels, like the game's 256 px textures):
@@ -301,9 +306,9 @@ function buildAtlas() {
   const g = c.getContext('2d');
   const rects = {};
   let x = 4, y = 4, row = 0;
-  // painted at 2x then the GPU mipmaps it down, like the game's soft textures
-  const K = 2;
-  for (const [name, [w0, h0, mode, draw, lo0]] of Object.entries(STAMPS)) {
+  for (const [name, [w0, h0, mode, draw, lo0, k0]] of Object.entries(STAMPS)) {
+    // painted at 2x then the GPU mipmaps it down, like the game's soft textures
+    const K = k0 || 2;
     const lo = lo0 || LO[name.split('_')[0]] || 0.45;
     const w = w0 * K, h = h0 * K;
     if (x + w + 4 > ATLAS) { x = 4; y += row + 8; row = 0; }
@@ -327,6 +332,7 @@ function buildAtlas() {
     rects[name] = { px: [x, y, w, h], uv: new THREE.Vector4(x / ATLAS, y / ATLAS, w / ATLAS, h / ATLAS), aspect: h0 / w0, mode };
     x += w + 8; row = Math.max(row, h);
   }
+  if (y + row > ATLAS) console.warn('marks.js: decal atlas full', y + row);
   const tex = new THREE.CanvasTexture(c);
   tex.flipY = false;
   tex.premultiplyAlpha = true;
@@ -402,7 +408,10 @@ const browFrag = `
             float tc = clamp(tb, 0.0, 1.0);
             vec3 lwB = vec3(0.299, 0.587, 0.114);
             float relB = clamp(dot(srgb, lwB) / max(dot(mix(uSkinRef, uBrowRef, tc), lwB), 0.03), 0.3, 1.3);
-            vec3 nb = clamp(mix(uSkinRef, tg, tc) * relB, 0.0, 1.0);
+            // the skin share is the skin as shown (chosen tone), not the texture's own skin:
+            // on a dark skin tone the soft brow edges were rebuilt in the pale original skin
+            vec3 skB = mix(uSkinRef, uSkinTarget, uSkinAmt);
+            vec3 nb = clamp(mix(skB, tg, tc) * relB, 0.0, 1.0);
             diffuseColor.rgb = mix(diffuseColor.rgb, pow(nb, vec3(2.2)), wb);
           }
         }`;
@@ -423,14 +432,51 @@ export function decalFrag(skinTex, face = false, iris = false) {
             if (i >= uDecalN) break;
             vec3 dd = vBindPos - uDC[i];
             vec3 q = vec3(dot(dd, uDR[i]), dot(dd, uDU[i]), dot(dd, uDD[i]));
-            if (abs(q.x) >= 1.0 || abs(q.y) >= 1.0 || abs(q.z) >= 1.0) continue;
-            float facing = smoothstep(0.05, 0.35, -uNrmSign * dot(bn, normalize(uDD[i])));
-            vec4 a = texture2D(uDecalAtlas, uDA[i].xy + (vec2(q.x, -q.y) * 0.5 + 0.5) * uDA[i].zw);
-            float k = a.a * uDP[i].x * facing * (1.0 - smoothstep(0.65, 1.0, abs(q.z)));
-            if (uDP[i].y > 1.5) {
+            float facing, zfade = 1.0;
+            vec4 a;
+            if (uDP[i].z > 0.5) {
+              // wrapped around a limb (tattoo bands, sleeves): the stamp's width goes once around
+              // the axis uDU, its middle at the front (-uDD). Only surfaces facing away from the
+              // axis take it (not the other leg, not the side of the chest under the arm).
+              if (abs(q.y) >= 1.0 || length(q.xz) > uDP[i].w) continue;
+              vec3 ax = normalize(uDU[i]);
+              vec3 rd = dd - ax * dot(dd, ax);
+              facing = smoothstep(0.0, 0.3, uNrmSign * dot(bn, normalize(rd + vec3(1e-6))));
+              float u1 = atan(q.x, -q.z) / 3.14159265, u2 = atan(-q.x, q.z) / 3.14159265;
+              // mip level from the angle that has no seam here (u1 jumps at the back, u2 at the front)
+              float dx = abs(dFdx(u1)) < abs(dFdx(u2)) ? dFdx(u1) : dFdx(u2);
+              float dy = abs(dFdy(u1)) < abs(dFdy(u2)) ? dFdy(u1) : dFdy(u2);
+              vec2 sc = 0.5 * uDA[i].zw;
+              a = textureGrad(uDecalAtlas, uDA[i].xy + (vec2(u1, -q.y) * 0.5 + 0.5) * uDA[i].zw,
+                vec2(dx, -dFdx(q.y)) * sc, vec2(dy, -dFdy(q.y)) * sc);
+            } else {
+              if (abs(q.x) >= 1.0 || abs(q.y) >= 1.0 || abs(q.z) >= 1.0) continue;
+              facing = smoothstep(0.05, 0.35, -uNrmSign * dot(bn, normalize(uDD[i])));
+              zfade = 1.0 - smoothstep(0.65, 1.0, abs(q.z));
+              a = texture2D(uDecalAtlas, uDA[i].xy + (vec2(q.x, -q.y) * 0.5 + 0.5) * uDA[i].zw);
+            }
+            float k = a.a * uDP[i].x * facing * zfade;
+            if (uDP[i].y > 2.5) {
+              // tattoo ink: under the skin, so only on its texels, at their brightness (the
+              // texture's shading stays); the stamp's colour times the ink colour (white
+              // stamps = the chosen ink, colour flash = its own colours). A darker chosen skin
+              // tone darkens the ink with it.
+              vec3 sg = pow(clamp(a.rgb / max(a.a, 1e-3), 0.0, 1.0), vec3(1.0 / 2.2));
+              vec3 lwm = vec3(0.299, 0.587, 0.114);
+              float rel = clamp(dot(srgb, lwm) / max(dot(uSkinRef, lwm), 0.05), 0.3, 1.1);
+              float toneL = dot(mix(uSkinRef, uSkinTarget, uSkinAmt), lwm) / max(dot(uSkinRef, lwm), 0.05);
+              rel *= pow(clamp(toneL, 0.05, 1.0), 0.6);
+              vec3 tg = sg * uDK[i].rgb * rel;
+              diffuseColor.rgb = mix(diffuseColor.rgb, pow(clamp(tg, 0.0, 1.0), vec3(2.2)), clamp(k * sw, 0.0, 1.0));
+            } else if (uDP[i].y > 1.5) {
               vec3 sg = pow(clamp(a.rgb / max(a.a, 1e-3), 0.0, 1.0), vec3(1.0 / 2.2));
               vec3 lwm = vec3(0.299, 0.587, 0.114);
               float rel = clamp(dot(srgb, lwm) / max(dot(uSkinRef, lwm), 0.05), 0.25, 1.15);
+              // on a chosen skin tone darker than the texture's, the makeup follows part of the
+              // way (blush and shadow more than lipstick): kept at the pale skin's brightness it
+              // stood out on a dark skin as bright pink paint
+              float toneL = dot(mix(uSkinRef, uSkinTarget, uSkinAmt), lwm) / max(dot(uSkinRef, lwm), 0.05);
+              rel *= pow(clamp(toneL, 0.05, 1.0), mix(0.5, 0.25, uDK[i].w));
               vec3 tg = uDK[i].rgb * rel * (0.3 + 1.4 * sg.r);
               tg += (1.0 - tg) * sg.g * 0.85;
               float wk = k * mix(sw, 1.0, uDK[i].w * ${skinTex ? '1.0' : '0.0'}) * irisOut;
@@ -440,7 +486,7 @@ export function decalFrag(skinTex, face = false, iris = false) {
               diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * mul, k * sw);
             } else {
               float kk = k * ${skinTex ? '1.0' : 'sw'};
-              diffuseColor.rgb = diffuseColor.rgb * (1.0 - kk) + a.rgb * uDP[i].x * facing * ${skinTex ? '1.0' : 'sw'} * (1.0 - smoothstep(0.65, 1.0, abs(q.z)));
+              diffuseColor.rgb = diffuseColor.rgb * (1.0 - kk) + a.rgb * uDP[i].x * facing * ${skinTex ? '1.0' : 'sw'} * zfade;
             }
           }
         }`;
@@ -472,7 +518,9 @@ export const MARKS = [
   { id: 'handL', zone: 'body', label: 'Main gauche', sub: 'Pansement', decals: [{ kind: 'hand', side: 'L', stamp: 'band' }] },
   { id: 'handR', zone: 'body', label: 'Main droite', sub: 'Croix', decals: [{ kind: 'hand', side: 'R', stamp: 'cross', w: 0.75 }] },
 ];
-export const marks = { on: [], band: 'rose' };
+// tat: tattoo id -> side ('L', 'R', 'LR'; true for the face and torso), ink: chosen ink colour
+export const marks = { on: [], band: 'rose', tat: {}, ink: INKS[0][1] };
+const MODE = { paint: 0, mul: 1, tint: 2, ink: 3 };
 
 // Makeup: one style per kind (null = none), its colour and intensity, and the fit sliders.
 // Placed from the character's own face (irises, mouth found on the face texture), so it fits
@@ -535,6 +583,118 @@ function normalSign(hit, dir) {
   decalUniforms.uNrmSign.value = v.dot(dir) > 0 ? -1 : 1;
 }
 
+// ---------- tattoos (tattoos.js) ----------
+const rgbOf = (hex) => { const v = parseInt(hex.slice(1), 16); return { r: (v >> 16) / 255, g: ((v >> 8) & 255) / 255, b: (v & 255) / 255 }; };
+// limb segments: proximal bone, distal bone
+const SEG = { upperarm: ['UpperArm', 'Forearm'], forearm: ['Forearm', 'Hand'], thigh: ['Thigh', 'Calf'], calf: ['Calf', 'Foot'] };
+function placeTattoos(ctx, push) {
+  const A = getAtlas();
+  const FRONT = new THREE.Vector3(0, 0, 1), BACK = new THREE.Vector3(0, 0, -1), UPV = new THREE.Vector3(0, 1, 0);
+  const seg = (name, S) => {
+    const [a, b] = SEG[name];
+    const P = ctx.bone(`Bip01_${S}_${a}`), Q = ctx.bone(`Bip01_${S}_${b}`);
+    return P && Q ? [P, Q] : null;
+  };
+  // the limb at t (0 = proximal joint): centre between its front and back surfaces, radius
+  const limbAt = (P, Q, t) => {
+    const len = P.distanceTo(Q), axis = P.clone().sub(Q).normalize();
+    const D = FRONT.clone().addScaledVector(axis, -FRONT.dot(axis)).normalize();
+    const at = P.clone().lerp(Q, t);
+    const f = hitAlong(ctx.body, at, D, len * 0.6), b = hitAlong(ctx.body, at, D.clone().negate(), len * 0.6);
+    let c = at, radius = len * 0.12;
+    // both surfaces, far enough apart (a thin or open piece can give the same point twice)
+    if (f && b && f.point.distanceTo(b.point) > len * 0.08) {
+      c = f.point.clone().add(b.point).multiplyScalar(0.5);
+      c.addScaledVector(axis, at.clone().sub(c).dot(axis)); // back onto the plane through `at`
+      radius = f.point.distanceTo(b.point) / 2;
+    } else if (f) radius = Math.max(f.point.clone().sub(at).projectOnPlane(axis).length(), len * 0.08);
+    if (f) normalSign(f, D);
+    return { len, axis, D, c, radius, front: f };
+  };
+  // bones of the torso, shoulder span
+  const torso = (name) => {
+    const B = (n) => ctx.bone('Bip01_' + n);
+    return { chest: ['Spine1', 'Neck', FRONT], back: ['Spine1', 'Neck', BACK], belly: ['Spine1', 'Spine2', FRONT],
+      lowback: ['Pelvis', 'Spine1', BACK], nape: ['Neck', 'Head', BACK] }[name]?.map((v) => (typeof v === 'string' ? B(v) : v));
+  };
+  const la = ctx.bone('Bip01_L_UpperArm'), ra = ctx.bone('Bip01_R_UpperArm');
+  const span = la && ra ? la.distanceTo(ra) : null;
+  for (const [id, chosen] of Object.entries(marks.tat || {})) {
+    const tt = TATTOOS.find((t) => t.id === id);
+    if (!tt) continue;
+    const ink = rgbOf(tt.ink || marks.ink);
+    for (const d of tt.decals) {
+      const tint = { c: COLOUR_STAMPS.has(d.stamp) ? { r: 1, g: 1, b: 1 } : ink, k: 1, skin: 0 };
+      if (d.face) {
+        const e = ctx.eyes;
+        if (!e || !ctx.face.length) continue;
+        const s = e.side;
+        for (const sgn of d.mirror ? [1, -1] : [1]) {
+          const vx = d.vx * sgn;
+          // high on the forehead the face piece may stop (the scalp is the hair's): come down
+          // towards the eyebrows until it is met
+          // (the whole stamp: its top edge too)
+          const top = d.w * (A.rects[d.stamp]?.aspect || 1) / 2;
+          let hit = null, first = null;
+          for (let k = 0; k < 6 && !hit; k++) {
+            const y = e.up + (d.y - k * 0.12) * s;
+            const h = hitAlong(ctx.face, new THREE.Vector3(-vx * s, y, -e.front), FRONT, 4 * s);
+            first ||= h;
+            if (h && (d.y < 1 || hitAlong(ctx.face, new THREE.Vector3(-vx * s, y + top * s * 0.85, -e.front), FRONT, 4 * s))) hit = h;
+          }
+          hit ||= first;
+          if (!hit) continue;
+          normalSign(hit, FRONT);
+          const left = vx < 0 && d.mirror;
+          push(hit.point, FRONT, UPV, d.w * s, d.stamp, left ? -(d.rot || 0) : d.rot || 0, left, tint);
+        }
+        continue;
+      }
+      const tp = d.plane && torso(d.plane);
+      if (tp) {
+        const [P, Q, D] = tp;
+        if (!P || !Q || !span) continue;
+        const at = P.clone().lerp(Q, d.t ?? 0.5);
+        // dx: towards the viewer's right, seen from the front (-X) or from behind (+X)
+        at.x += (D.z > 0 ? -1 : 1) * (d.dx || 0) * span;
+        const hit = hitAlong(ctx.body, at, D, span);
+        if (!hit) continue;
+        normalSign(hit, D);
+        push(hit.point, D, UPV, d.w * span, d.stamp, d.rot || 0, !!d.flip, tint, d.h || 1);
+        continue;
+      }
+      const sides = d.side || (typeof chosen === 'string' ? chosen : tt.side || 'LR');
+      for (const S of ['L', 'R'].filter((x) => sides.includes(x))) {
+        if (d.plane === 'hand') {
+          const el = ctx.bone(`Bip01_${S}_Forearm`), hand = ctx.bone(`Bip01_${S}_Hand`);
+          if (!el || !hand) continue;
+          const len = el.distanceTo(hand), along = hand.clone().sub(el).normalize();
+          const DOWN = new THREE.Vector3(0, -1, 0);
+          const at = hand.clone().addScaledVector(along, len * 0.22);
+          // back of the hand from above (palms down), else from the front
+          let D = DOWN, hit = hitAlong(ctx.body, at, DOWN, len * 0.5);
+          if (!hit) { D = FRONT; hit = hitAlong(ctx.body, at, FRONT, len * 0.5); }
+          if (hit) { normalSign(hit, D); push(hit.point, D, along, d.w * len * 0.6, d.stamp, d.rot || 0, S === 'L', tint); }
+          continue;
+        }
+        const sg = seg(d.wrap || d.plane, S);
+        if (!sg) continue;
+        const [P, Q] = sg;
+        if (d.wrap) {
+          const span2 = d.t0 != null, t = span2 ? (d.t0 + d.t1) / 2 : d.t;
+          const L = limbAt(P, Q, t);
+          const half = span2 ? (d.t1 - d.t0) * L.len / 2 : Math.PI * L.radius * (A.rects[d.stamp]?.aspect || 0.2);
+          push.wrap(L.c, L.axis, L.D, L.radius, half, d.stamp, tint);
+        } else {
+          const L = limbAt(P, Q, d.t ?? 0.5);
+          if (!L.front) continue;
+          push(L.front.point, L.D, L.axis, d.w * L.len, d.stamp, d.rot || 0, !!d.flip, tint, d.h || 1);
+        }
+      }
+    }
+  }
+}
+
 /**
  * ctx: { face: meshes of the face, body: skin meshes of the body,
  *        eyes: { side, up, front } in bind space or null, bone: (name) => Vector3 | null }
@@ -544,27 +704,51 @@ export function placeMarks(ctx) {
   const U = decalUniforms;
   U.uDecalAtlas.value = A.tex;
   let n = 0;
-  const push = (center, dir, up, w, stampName, rot = 0, flip = false, tint = null) => {
+  motion.list = [];
+  // hk: height of the stamp relative to its own aspect
+  const push = (center, dir, up, w, stampName, rot = 0, flip = false, tint = null, hk = 1) => {
     const r = A.rects[stampName];
-    if (!r || n >= MAX_DECALS) return;
+    if (!r || n >= MAX_DECALS) return false;
     const D = dir.clone().normalize();
     let R = new THREE.Vector3().crossVectors(D, up).normalize();
-    if (R.lengthSq() < 0.5) return;
+    if (R.lengthSq() < 0.5) return false;
     let Up = new THREE.Vector3().crossVectors(R, D).normalize();
     const t = THREE.MathUtils.degToRad(rot);
     const R2 = R.clone().multiplyScalar(Math.cos(t)).addScaledVector(Up, Math.sin(t));
     const U2 = Up.clone().multiplyScalar(Math.cos(t)).addScaledVector(R, -Math.sin(t));
     if (flip) R2.negate();
-    const hw = w / 2, hh = hw * r.aspect, depth = Math.max(hw, hh) * 0.9;
+    const hw = w / 2, hh = hw * r.aspect * hk, depth = Math.max(hw, hh) * 0.9;
     U.uDC.value[n].copy(center);
     U.uDR.value[n].copy(R2).divideScalar(hw);
     U.uDU.value[n].copy(U2).divideScalar(hh);
     U.uDD.value[n].copy(D).divideScalar(depth);
     U.uDA.value[n].copy(r.uv);
-    U.uDP.value[n].set(tint ? tint.k : 1, r.mode === 'tint' ? 2 : r.mode === 'mul' ? 1 : 0, 0, 0);
+    U.uDP.value[n].set(tint ? tint.k : 1, MODE[r.mode] || 0, 0, 0);
     if (tint) U.uDK.value[n].set(tint.c.r, tint.c.g, tint.c.b, tint.skin);
     n++;
+    return true;
   };
+  // around a limb: centre on the axis, axis towards the body (top of the stamp), front = into
+  // the limb from the viewer's side, radius of the limb, half the height along the axis
+  push.wrap = (center, axis, front, radius, halfLen, stampName, tint) => {
+    const r = A.rects[stampName];
+    if (!r || n >= MAX_DECALS) return false;
+    const Ax = axis.clone().normalize();
+    const D = front.clone().addScaledVector(Ax, -front.dot(Ax)).normalize();
+    const R = new THREE.Vector3().crossVectors(D, Ax).normalize();
+    if (R.lengthSq() < 0.5) return false;
+    U.uDC.value[n].copy(center);
+    U.uDR.value[n].copy(R).divideScalar(radius);
+    U.uDU.value[n].copy(Ax).divideScalar(halfLen);
+    U.uDD.value[n].copy(D).divideScalar(radius);
+    U.uDA.value[n].copy(r.uv);
+    U.uDP.value[n].set(tint.k, MODE[r.mode] || 0, 1, 1.9);
+    U.uDK.value[n].set(tint.c.r, tint.c.g, tint.c.b, tint.skin);
+    n++;
+    return true;
+  };
+  // tattoos first: makeup, marks and stickers go over them
+  placeTattoos(ctx, push);
   const stampOf = (s) => (s === 'band' || s === 'cross' ? `${s}_${marks.band}` : s);
   const FRONT = new THREE.Vector3(0, 0, 1); // the characters face -Z: rays go +Z into them
   const UPV = new THREE.Vector3(0, 1, 0);
@@ -573,7 +757,8 @@ export function placeMarks(ctx) {
   if (e && ctx.face.length) {
     const s = e.side, adj = makeup.adj || {};
     const L = ctx.land || {};
-    const face = (vx, y, w, stamp, kind, rot = 0, mirror = false) => {
+    // move: { kind: 'eye' | 'mouth', drop } -> the decal follows the blink / the open mouth
+    const face = (vx, y, w, stamp, kind, rot = 0, mirror = false, move = null) => {
       const m = makeup[kind];
       const h = parseInt(m.hex.slice(1), 16);
       const tint = { c: { r: (h >> 16) / 255, g: ((h >> 8) & 255) / 255, b: (h & 255) / 255 }, k: MAKEUP[kind].strength * m.amt, skin: MAKEUP[kind].skin };
@@ -583,7 +768,10 @@ export function placeMarks(ctx) {
         if (!hit) continue;
         normalSign(hit, FRONT);
         const left = sgn < 0;
-        push(hit.point, FRONT, UPV, w, stamp, left ? -rot : rot, left, tint);
+        if (push(hit.point, FRONT, UPV, w, stamp, left ? -rot : rot, left, tint) && move) {
+          const i = n - 1;
+          motion.list.push({ i, ...move, c: U.uDC.value[i].clone(), u: U.uDU.value[i].clone(), skin: tint.skin });
+        }
       }
     };
     if (makeup.blush?.style) {
@@ -599,14 +787,17 @@ export function placeMarks(ctx) {
       const top = L.irisTop ?? e.up + 0.3 * s;
       const w = (st === 'wing' ? 1.5 : 1.3) * s * k;
       const y = top + (0.3 * k + 0.05 + (adj.eyesY || 0) * 0.3) * s;
-      face(1 + (st === 'wing' ? 0.18 : 0.06), y, w, 'mkEye_' + st, 'eyes', 0, true);
+      // closed, the lid line comes down to about half an iris under the iris centre
+      const drop = Math.max(1.5 * (top - e.up), 0.15 * s);
+      face(1 + (st === 'wing' ? 0.18 : 0.06), y, w, 'mkEye_' + st, 'eyes', 0, true, { kind: 'eye', drop });
     }
     if (makeup.lips?.style) {
       const st = makeup.lips.style;
       const mouth = L.mouth || { up: e.up - 1.3 * s, half: 0.32 * s };
       const k = 1 + (adj.lipsS || 0) * 0.4;
       const w = Math.min(Math.max(mouth.half * 2.3, 0.5 * s), 1.4 * s) * k;
-      face(0, mouth.up + (adj.lipsY || 0) * 0.25 * s, w, 'mkLip_' + st, 'lips');
+      // open, the lower lip goes down by about half the mouth's half width (faces.js mouthLayers)
+      face(0, mouth.up + (adj.lipsY || 0) * 0.25 * s, w, 'mkLip_' + st, 'lips', 0, false, { kind: 'mouth', drop: mouth.half });
     }
   }
   for (const id of marks.on) {
@@ -662,7 +853,40 @@ export function placeMarks(ctx) {
     }
   }
   U.uDecalN.value = n;
+  faceMotion();
   return n;
+}
+
+// ---------- blink and talking mouth ----------
+// The blink and the talking mouth redraw the face texture (faces.js frames: eyelids at 3
+// closures, mouths at 3 openings); the makeup decals follow them: the eyeshadow stretches down
+// with the lid (its top, the crease, stays), the lipstick stretches with the open mouth and
+// leaves the inside of the mouth (teeth, tongue) alone.
+const CLOSURES = [0, 0.45, 0.8, 1.0]; // per eye frame (0 = open), as in faces.js
+const OPENINGS = [0, 0.35, 0.65, 1.0]; // per mouth frame (0 = shut)
+// opening of the mouth frames under the mouth line, in mouth half widths (faces.js: hw * depth)
+const MOUTH_DEPTH = [0, 0.3, 0.41, 0.55];
+const motion = { list: [], eye: 0, mouth: 0 };
+// eye, mouth: frame numbers (undefined: unchanged)
+export function faceMotion(eye = motion.eye, mouth = motion.mouth) {
+  motion.eye = eye; motion.mouth = mouth;
+  const U = decalUniforms;
+  for (const d of motion.list) {
+    const hh = 1 / d.u.length();
+    let grow = 0, down = 0;
+    if (d.kind === 'eye') {
+      // the bottom goes down with the lid, the top stays
+      const t = d.drop * (CLOSURES[eye] || 0);
+      grow = t / 2; down = t / 2;
+    } else {
+      // the bottom goes down with the lower lip, the top up a little with the upper lip
+      const t = d.drop * (MOUTH_DEPTH[mouth] || 0);
+      grow = 0.6 * t; down = 0.4 * t;
+      U.uDK.value[d.i].w = OPENINGS[mouth] ? 0 : d.skin;
+    }
+    U.uDC.value[d.i].copy(d.c).y -= down;
+    U.uDU.value[d.i].copy(d.u).multiplyScalar(hh / (hh + grow));
+  }
 }
 
 // ---------- panel ----------
@@ -738,6 +962,114 @@ export function marksPanel(zone, skinHex, onChange) {
     clr.textContent = 'Tout enlever';
     clr.style.marginTop = '8px';
     clr.onclick = () => { marks.on = marks.on.filter((id) => MARKS.find((m) => m.id === id)?.zone !== zone); onChange(); };
+    box.appendChild(clr);
+  }
+  return box;
+}
+
+// ---------- tattoo panel ----------
+function tattooThumb(tt, skinHex, S = 64) {
+  const A = getAtlas();
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.fillStyle = skinHex;
+  g.beginPath(); g.arc(S / 2, S / 2, S / 2, 0, 7); g.fill();
+  const d = tt.decals.find((x) => !x.wrap) || tt.decals[0];
+  const r = A.rects[d.stamp];
+  if (!r) return c.toDataURL();
+  const [x, y, w, h] = r.px;
+  // the stamp in its ink, multiplied onto the skin disc
+  const t = document.createElement('canvas');
+  t.width = w; t.height = h;
+  const tg = t.getContext('2d');
+  tg.drawImage(A.canvas, x, y, w, h, 0, 0, w, h);
+  if (!COLOUR_STAMPS.has(d.stamp)) {
+    tg.globalCompositeOperation = 'multiply';
+    tg.fillStyle = tt.ink || marks.ink; tg.fillRect(0, 0, w, h);
+    tg.globalCompositeOperation = 'destination-in';
+    tg.drawImage(A.canvas, x, y, w, h, 0, 0, w, h);
+  }
+  const k = Math.min((S * 0.86) / w, (S * 0.86) / h);
+  g.save();
+  g.beginPath(); g.arc(S / 2, S / 2, S / 2, 0, 7); g.clip();
+  g.globalAlpha = 0.92;
+  g.drawImage(t, (S - w * k) / 2, (S - h * k) / 2, w * k, h * k);
+  g.restore();
+  return c.toDataURL();
+}
+const SIDES = [['R', 'Droit'], ['L', 'Gauche'], ['LR', 'Les deux']];
+/** chips of the tattoos of some zones (tattoos.js), the side of the limb ones, the ink colour */
+export function tattooPanel(zones, skinHex, onChange) {
+  const box = document.createElement('div');
+  for (const zone of zones) {
+    const list = TATTOOS.filter((t) => t.zone === zone);
+    if (zones.length > 1) {
+      const sub = document.createElement('div');
+      sub.className = 'sub';
+      sub.textContent = TATTOO_ZONES[zone];
+      box.appendChild(sub);
+    }
+    const chips = document.createElement('div');
+    chips.className = 'chips marks';
+    for (const tt of list) {
+      const b = document.createElement('button');
+      const on = !!marks.tat[tt.id];
+      b.className = 'chip' + (on ? ' on' : '');
+      b.setAttribute('aria-pressed', on);
+      b.innerHTML = `<span class="thumb" style="background-image:url(${tattooThumb(tt, skinHex)})"></span><span class="lbl"><b></b><small></small></span>`;
+      b.querySelector('b').textContent = tt.label;
+      b.querySelector('small').textContent = tt.sub;
+      b.onclick = () => {
+        const next = { ...marks.tat };
+        if (on) delete next[tt.id];
+        else next[tt.id] = tt.side || true;
+        marks.tat = next;
+        onChange();
+      };
+      chips.appendChild(b);
+    }
+    box.appendChild(chips);
+    // side of each worn limb tattoo
+    for (const tt of list.filter((t) => t.side && marks.tat[t.id])) {
+      const row = document.createElement('div');
+      row.className = 'tat-side';
+      const lbl = document.createElement('span');
+      lbl.textContent = tt.label;
+      row.appendChild(lbl);
+      for (const [v, name] of SIDES) {
+        const b = document.createElement('button');
+        b.className = 'pill small' + (marks.tat[tt.id] === v ? ' on' : '');
+        b.textContent = name;
+        b.setAttribute('aria-pressed', marks.tat[tt.id] === v);
+        b.onclick = () => { marks.tat = { ...marks.tat, [tt.id]: v }; onChange(); };
+        row.appendChild(b);
+      }
+      box.appendChild(row);
+    }
+  }
+  const sub = document.createElement('div');
+  sub.className = 'sub';
+  sub.textContent = 'Couleur de l\'encre';
+  const row = document.createElement('div');
+  row.className = 'variants tat-inks';
+  for (const [name, hex] of INKS) {
+    const b = document.createElement('button');
+    b.title = name;
+    b.setAttribute('aria-label', name);
+    b.classList.toggle('on', marks.ink === hex);
+    b.style.background = hex;
+    b.onclick = () => { marks.ink = hex; onChange(); };
+    row.appendChild(b);
+  }
+  box.append(sub, row);
+  const worn = Object.keys(marks.tat).filter((id) => zones.includes(TATTOOS.find((t) => t.id === id)?.zone));
+  if (worn.length) {
+    const clr = document.createElement('button');
+    clr.className = 'pill small';
+    clr.textContent = 'Tout enlever';
+    clr.style.marginTop = '8px';
+    clr.onclick = () => { const next = { ...marks.tat }; worn.forEach((id) => delete next[id]); marks.tat = next; onChange(); };
     box.appendChild(clr);
   }
   return box;

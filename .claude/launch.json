@@ -4,8 +4,30 @@
     {
       "name": "viewer-test",
       "runtimeExecutable": "python",
-      "runtimeArgs": ["-m", "http.server", "8781", "--bind", "127.0.0.1", "--directory", "."],
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8781",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "."
+      ],
       "port": 8781
+    },
+    {
+      "name": "viewer-tee",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8794",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "."
+      ],
+      "port": 8794
     }
   ]
 }

@@ -31,6 +31,17 @@ CUTS = {
     "mi-long": (1.6, 0.18, 0.7),
 }
 LABELS = {"court": "coupe courte", "mi-long": "coupe mi-longue"}
+NAPE = 1.08  # cut line at the back of the head (same scale as CUTS): the nape, just under the chin line
+
+
+def soft_limit(v, lo, hi, m):
+    """v unchanged between lo and hi; past them it bends back and stays within m of the limit"""
+    v = np.asarray(v, np.float64)
+    out = v.copy()
+    a, b = v < lo, v > hi
+    out[a] = lo - m * np.tanh((lo - v[a]) / m)
+    out[b] = hi + m * np.tanh((v[b] - hi) / m)
+    return out
 
 
 def head_ibm(j, data):
@@ -147,6 +158,13 @@ def make_cut(glb, face, cut, out_path):
         return False
     line, keep, need = CUTS[cut]
     x0 = face["top"] + (face["chin"] - face["top"]) * line
+    # at the back of the head the cut line goes down to the nape (a bob): the hair laid on the
+    # back of the skull stays. Cut at mid-ear all round, the fold lifted that cap and the bare
+    # back of the face model showed under the hair.
+    xn = max(x0, face["top"] + (face["chin"] - face["top"]) * NAPE)
+    skull = face.get("skull") or {}
+    z_ear = face["front"] - 1.2 * face["half"]
+    z_back = min(skull.get("back", face["front"] - 2.0 * face["half"]), z_ear - 0.3 * face["half"])
     # only hair that really falls past the cut (long hair, not sideburns), measured on the
     # 2 % lowest vertices so a stray ribbon end does not count
     lowest = np.percentile(np.concatenate([q[:, 0] for _, q, _ in prims]), 98)
@@ -169,22 +187,24 @@ def make_cut(glb, face, cut, out_path):
 
     for a, q, pr in prims:
         q = q.copy()
-        below = q[:, 0] > x0
-        d = q[below, 0] - x0
+        # cut line of each vertex: mid-ear in front and on the sides, the nape at the back
+        s = np.clip((z_ear - q[:, 2]) / max(z_ear - z_back, 1e-6), 0, 1)
+        xl = x0 + (xn - x0) * s * s * (3 - 2 * s)
+        below = q[:, 0] > xl
+        d = q[below, 0] - xl[below]
         # smooth fold: short overhang is kept almost as is, long strands end near the line
-        q[below, 0] = x0 + d * keep + (1 - keep) * 0.12 * (1 - np.exp(-d / 0.12))
+        q[below, 0] = xl[below] + d * keep + (1 - keep) * 0.12 * (1 - np.exp(-d / 0.12))
         # Long hair widens over the shoulders: once folded up to the cut, those ends would
-        # stick out sideways. Pull them back inside a box around the skull (soft clamp,
-        # blended in over the first part of the fold so the cut line stays continuous).
+        # stick out sideways. Pull them back inside a box around the skull (soft limit, acting
+        # only past the box: inside it nothing moves, so the hair laid on the skull is never
+        # pushed into the head; blended in over the first part of the fold so the cut line
+        # stays continuous).
         t = np.clip(d / 0.3, 0, 1)
         hw = face["half"] * 1.2
-        y = q[below, 1]
-        q[below, 1] = y + t * (np.sign(y) * hw * np.tanh(np.abs(y) / hw) - y)
-        back, front = face["front"] - 2.0 * face["half"], face["front"] * 0.9
+        q[below, 1] = q[below, 1] + t * (soft_limit(q[below, 1], -hw, hw, 0.25 * hw) - q[below, 1])
+        back, front = min(face["front"] - 2.0 * face["half"], z_back - 0.15 * face["half"]), face["front"] * 0.9
         z = q[below, 2]
-        zc = (back + front) / 2
-        zh = (front - back) / 2
-        q[below, 2] = z + t * (zc + zh * np.tanh((z - zc) / zh) - z)
+        q[below, 2] = z + t * (soft_limit(z, back, front, 0.25 * face["half"]) - z)
         p = (np.c_[q, np.ones(len(q))] @ Minv.T)[:, :3].astype(np.float32)
         acc = j["accessors"][a]
         bv = j["bufferViews"][acc["bufferView"]]

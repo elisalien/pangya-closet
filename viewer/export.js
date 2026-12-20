@@ -367,6 +367,9 @@ function bakeMaterials(renderer, meshes, unlit, face = null) {
         const size = (d) => THREE.MathUtils.ceilPowerOfTwo(Math.min(MAX_TEX, Math.max(512, (d || 512) * 2)));
         const w = size(img.width), h = size(img.height);
         const { px, cov } = renderUV(renderer, scene, camera, gr.items, w, h);
+        // a see-through material keeps its opacity as such (below): the image only carries
+        // the alpha of the texture itself
+        if (first.transparent && first.opacity < 1) for (let i = 3; i < px.length; i += 4) px[i] = Math.min(255, Math.round(px[i] / first.opacity));
         alphaUsed = dilate(px, cov, w, h);
         tex = canvasTexture(px, w, h, alphaUsed);
       } else {

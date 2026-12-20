@@ -98,33 +98,5 @@ def iris_mask(img, circles):
     mk = np.asarray(im, dtype=np.float32) / 255
     avg = float((lum / 255 * mk).sum() / max(mk.sum(), 1e-3))
     g = Image.new("L", im.size, int(round(avg * 255)))
+    # blue channel (iris with its highlights, for the iris styles): tools/iris_fill.py
     return Image.merge("RGB", (im, g, Image.new("L", im.size, 0)))
-
-
-def main(data_dir, glb_dir, viewer_dir):
-    manifest = json.load(open(os.path.join(viewer_dir, "manifest.json"), encoding="utf-8"))
-    out_root = os.path.join(os.path.dirname(os.path.abspath(glb_dir)), "eyes")
-    index = {}
-    for c in manifest["characters"]:
-        folder = c["folder"]
-        model = c["base"]["fc"]["model"]
-        p = pet2glb.parse(os.path.join(data_dir, "avatar", folder, model + ".mpet"))
-        counts = np.bincount(p["mesh"]["texmap"], minlength=len(p["textures"]))
-        tex = p["textures"][int(counts.argmax())]
-        src = os.path.join(data_dir, "avatar", folder, tex)
-        if not os.path.exists(src):
-            print("missing", src)
-            continue
-        if not EYES.get(folder):
-            continue
-        mask = iris_mask(Image.open(src), EYES[folder])
-        os.makedirs(os.path.join(out_root, folder), exist_ok=True)
-        name = os.path.splitext(tex)[0] + "_iris.png"
-        mask.save(os.path.join(out_root, folder, name))
-        index[f"{folder}/{tex.lower()}"] = f"../data/eyes/{folder}/{name}"
-        print(folder, tex, f"{(np.asarray(mask)[..., 0] > 127).mean() * 100:.2f}% iris, mean lum {np.asarray(mask)[0, 0, 1]}")
-    json.dump(index, open(os.path.join(out_root, "index.json"), "w"), indent=1)
-
-
-if __name__ == "__main__":
-    main(*sys.argv[1:4])

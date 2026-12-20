@@ -1,6 +1,7 @@
 // Window chrome of the desktop app, added to every page by preload.js (the window has no Windows
 // title bar): drag grip, settings, minimize, maximize, close; plus the optional kawaii Y2K
-// pixel-art cursors and the sparkles that fall from the cursor. Settings kept in localStorage.
+// pixel-art cursors and the sparkles that fall from the cursor, and the update card (a new
+// version on GitHub: install it from the app). Settings kept in localStorage.
 (() => {
   'use strict';
   if (window.__closetChrome || !window.closet) return;
@@ -8,7 +9,7 @@
   const C = window.closet;
   const KEY = 'closet.settings';
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const settings = Object.assign({ cursor: true, sparkles: !reduce }, (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } })());
+  const settings = Object.assign({ cursor: true, sparkles: !reduce, updates: true }, (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } })());
   const save = () => localStorage.setItem(KEY, JSON.stringify(settings));
   const MAC = C.platform === 'darwin';
   const MOD = MAC ? '⌘' : 'Ctrl+';
@@ -63,6 +64,28 @@
   html.cc-cursor canvas { cursor: ${cur('grab', 16, 16, 'grab')} !important; }
   html.cc-cursor canvas:active { cursor: ${cur('grabbing', 16, 16, 'grabbing')} !important; }
   html.cc-cursor.cc-busy, html.cc-cursor.cc-busy * { cursor: ${cur('wait', 0, 0, 'progress')} !important; }
+  #cc-up { position: fixed; right: 18px; bottom: 18px; z-index: 2147483002; width: 320px; padding: 16px 16px 14px; border-radius: 18px;
+    background: rgba(255,255,255,.92); border: 1px solid #fff; box-shadow: 0 16px 44px rgba(18,22,40,.2); backdrop-filter: blur(18px);
+    font: 500 13px Inter, "Segoe UI", system-ui, sans-serif; color: #141826; }
+  #cc-up[hidden] { display: none; }
+  #cc-up b { display: block; font-size: 14px; margin: 0 22px 3px 0; }
+  #cc-up p { margin: 0; color: #687084; font-size: 12.5px; line-height: 1.45; }
+  #cc-up button { all: unset; box-sizing: border-box; cursor: pointer; }
+  #cc-up .cc-up-x { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border: 0; border-radius: 9px; background: none;
+    display: grid; place-items: center; color: #8a90a2; font-size: 17px; line-height: 1; }
+  #cc-up .cc-up-x:hover { background: rgba(108,92,255,.1); color: #6c5cff; }
+  #cc-up .cc-up-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  #cc-up .cc-up-row button { border-radius: 11px; padding: 8px 13px; font: 600 12.5px Inter, "Segoe UI", system-ui, sans-serif;
+    background: rgba(20,24,38,.06); color: #3c4256; }
+  #cc-up .cc-up-row button:hover { background: rgba(108,92,255,.12); color: #6c5cff; }
+  #cc-up .cc-up-row button.cc-up-main { background: linear-gradient(135deg, #8f7bff, #ff8fbf); color: #fff; }
+  #cc-up .cc-up-row button.cc-up-main:hover { filter: brightness(1.06); }
+  #cc-up .cc-up-row.cc-up-links { justify-content: space-between; margin-top: 8px; }
+  #cc-up .cc-up-row button.cc-up-link { background: none; padding: 4px 2px; color: #6c5cff; font-weight: 500; }
+  #cc-up .cc-up-row button.cc-up-link:hover { text-decoration: underline; }
+  #cc-up .cc-up-row button.cc-up-link.cc-up-dim { color: #8a90a2; }
+  #cc-up .cc-up-bar { height: 8px; margin-top: 12px; border-radius: 99px; background: #e6e8f0; overflow: hidden; }
+  #cc-up .cc-up-bar i { display: block; height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, #b9a8ff, #ffb3d1); transition: width .2s; }
   html.cc-cursor :disabled { cursor: ${cur('arrow', 0, 0, 'default')} !important; }`;
 
   const icon = {
@@ -97,7 +120,12 @@
         <button class="cc-item" id="cc-full">Plein écran<kbd>${MAC ? '⌃⌘F' : 'F11'}</kbd></button>
         <button class="cc-item" id="cc-closet">Ouvrir le Closet<kbd>${MOD}O</kbd></button>
         <button class="cc-item" id="cc-manage">Gérer le client du jeu<kbd>${MOD}M</kbd></button>
-      </div>`);
+        <hr>
+        <h3>Mises à jour</h3>
+        <label><input type="checkbox" id="cc-o-updates"><span>Vérifier au démarrage<small>Propose d'installer les nouvelles versions</small></span><i class="cc-sw"></i></label>
+        <button class="cc-item" id="cc-check">Rechercher maintenant<kbd id="cc-ver"></kbd></button>
+      </div>
+      <div id="cc-up" role="status" aria-live="polite" hidden></div>`);
     const $ = (id) => document.getElementById(id);
     if (MAC) macLabels();
     const menu = $('cc-menu');
@@ -119,10 +147,115 @@
     };
     bind('cc-o-cursor', 'cursor', () => document.documentElement.classList.toggle('cc-cursor', settings.cursor));
     bind('cc-o-sparkles', 'sparkles', () => sparkles.enable(settings.sparkles));
+    bind('cc-o-updates', 'updates', () => {});
+    $('cc-check').onclick = () => { menu.hidden = true; updates.check(true); };
+    updates.init();
     const setMax = (m) => { $('cc-max').innerHTML = m ? icon.restore : icon.max; $('cc-max').title = m ? 'Restaurer' : 'Agrandir'; };
     C.win.onState((s) => { setMax(s.maximized); $('cc-bar').style.display = s.fullscreen ? 'none' : ''; $('cc-drag').style.display = s.fullscreen ? 'none' : ''; });
     C.win.state().then((s) => setMax(s.maximized));
   }
+
+  // ---------- updates: card in the bottom right corner ----------
+  // Checks once per app session (sessionStorage) when the setting is on, or on demand (settings
+  // menu, Closet menu). "Ignorer cette version" keeps quiet until a newer one is out.
+  const updates = (() => {
+    const U = C.update;
+    const SKIP = 'closet.update.skip', SEEN = 'closet.update.seen';
+    let info = null, busy = false;
+    const card = () => document.getElementById('cc-up');
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const mb = (n) => (n / 1048576).toFixed(n < 1048576 * 10 ? 1 : 0).replace('.', ',') + ' Mo';
+    const hide = () => { if (!busy) card().hidden = true; };
+
+    function show(html, actions) {
+      const el = card();
+      el.innerHTML = `<button class="cc-up-x" title="Fermer">×</button>${html}`;
+      el.hidden = false;
+      el.querySelector('.cc-up-x').onclick = async () => {
+        if (busy) {
+          if (!(await C.confirm('Annuler le téléchargement de la mise à jour ?'))) return;
+          U.cancel();
+          return; // the failed download shows its card
+        }
+        el.hidden = true;
+      };
+      for (const [sel, fn] of Object.entries(actions || {})) { const b = el.querySelector(sel); if (b) b.onclick = fn; }
+    }
+
+    function skip() { localStorage.setItem(SKIP, info.version); hide(); }
+    const page = () => { U.openPage(); hide(); };
+
+    function offer() {
+      const size = info.asset ? ` (${mb(info.asset.size)})` : '';
+      const head = `<b>Pangya Closet ${esc(info.version)} est sortie</b>`;
+      if (!info.canInstall) {
+        show(`${head}<p>Tu as la version ${esc(info.current)}. Télécharge l'installateur sur la page de la version.</p>
+          <div class="cc-up-row"><button class="cc-up-main" data-a="page">Ouvrir la page</button><button data-a="skip">Ignorer cette version</button></div>`,
+        { '[data-a=page]': page, '[data-a=skip]': skip });
+        return;
+      }
+      show(`${head}<p>Tu as la version ${esc(info.current)}.
+        ${info.platform === 'darwin' ? "Le DMG s'ouvrira : glisse Pangya Closet dans Applications pour remplacer l'ancienne." : "L'app se fermera, s'installera puis se relancera toute seule."}</p>
+        <div class="cc-up-row"><button class="cc-up-main" data-a="go">Installer${size}</button><button data-a="later">Plus tard</button></div>
+        <div class="cc-up-row cc-up-links"><button class="cc-up-link" data-a="notes">Voir les nouveautés</button><button class="cc-up-link cc-up-dim" data-a="skip">Ignorer cette version</button></div>`,
+      { '[data-a=go]': install, '[data-a=later]': hide, '[data-a=notes]': () => U.openPage(), '[data-a=skip]': skip });
+    }
+
+    async function install() {
+      const st = await C.state().catch(() => null);
+      if (st && st.downloading && !(await C.confirm('Le téléchargement du client du jeu sera mis en pause (il reprendra au prochain lancement). Installer la mise à jour ?'))) return;
+      busy = true;
+      show(`<b>Téléchargement de la version ${esc(info.version)}…</b><p id="cc-up-txt">0 %</p><div class="cc-up-bar"><i id="cc-up-fill"></i></div>`);
+      const r = await U.download();
+      if (!r.ok) {
+        busy = false;
+        show(`<b>La mise à jour n'a pas pu être téléchargée</b><p>${esc(r.error)}</p>
+          <div class="cc-up-row"><button class="cc-up-main" data-a="retry">Réessayer</button><button data-a="page">Ouvrir la page</button></div>`,
+        { '[data-a=retry]': install, '[data-a=page]': page });
+        return;
+      }
+      show(info.platform === 'darwin'
+        ? `<b>Presque fini</b><p>Le DMG s'ouvre et l'app se ferme : glisse Pangya Closet dans Applications et choisis « Remplacer ».</p>`
+        : `<b>Installation…</b><p>Pangya Closet se ferme et se relance dans un instant.</p>`);
+      const i = await U.install();
+      busy = false;
+      if (!i.ok) show(`<b>Installation impossible</b><p>${esc(i.error)}</p><div class="cc-up-row"><button data-a="page">Ouvrir la page</button></div>`,
+        { '[data-a=page]': page });
+    }
+
+    async function check(manual) {
+      if (busy) { card().hidden = false; return; }
+      if (manual) show('<b>Recherche de mises à jour…</b><p>&nbsp;</p>');
+      const r = await U.check(manual);
+      if (!r.ok) {
+        if (manual) show(`<b>Impossible de vérifier</b><p>${esc(r.error)}</p><div class="cc-up-row"><button class="cc-up-main" data-a="retry">Réessayer</button></div>`,
+          { '[data-a=retry]': () => check(true) });
+        return;
+      }
+      info = r;
+      if (r.available && (manual || localStorage.getItem(SKIP) !== r.version)) { offer(); return; }
+      if (manual) { show(`<b>Pangya Closet est à jour</b><p>Version ${esc(r.current)}.</p>`); setTimeout(hide, 3500); }
+    }
+
+    return {
+      check,
+      init() {
+        if (!U) { document.getElementById('cc-check').hidden = true; return; }
+        U.version().then((v) => { document.getElementById('cc-ver').textContent = 'v' + v; });
+        U.onProgress((p) => {
+          const fill = document.getElementById('cc-up-fill'), txt = document.getElementById('cc-up-txt');
+          if (fill) fill.style.width = (100 * p.received / p.total).toFixed(1) + '%';
+          if (txt) txt.textContent = `${Math.floor(100 * p.received / p.total)} %  ·  ${mb(p.received)} sur ${mb(p.total)}`;
+        });
+        U.onOpen(() => check(true));
+        // automatic check: once per app session, a few seconds after the first page opens
+        if (settings.updates && !sessionStorage.getItem(SEEN)) {
+          sessionStorage.setItem(SEEN, '1');
+          setTimeout(() => check(false), 4000);
+        }
+      },
+    };
+  })();
 
   // ---------- sparkles: little pixel stars and glitter falling from the cursor ----------
   const sparkles = (() => {

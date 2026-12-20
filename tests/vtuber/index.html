@@ -134,6 +134,7 @@ function draw() {
   ctx.drawImage(frames.base, 0, 0);
   if (face.eye) ctx.drawImage(frames.eyes[face.eye - 1], 0, 0);
   if (face.mouth) ctx.drawImage(frames.mouths[face.mouth - 1], 0, 0);
+  viewer.faceMotion?.(face.eye, face.mouth); // the eyeshadow and the lipstick follow the lids and the lips
   for (const t of face.textures) t.needsUpdate = true;
   preview.clearRect(0, 0, 512, 512);
   preview.drawImage(face.canvas, 0, 0, 512, 512);
