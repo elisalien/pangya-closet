@@ -29,6 +29,7 @@ export function initVtuber(v) {
     <p class="hint vt-msg"></p>
     <h3>Corps à la webcam</h3>
     <p class="hint">Buste, cou et bras suivent la webcam. Les jambes et les mains gardent l'animation. Tiens-toi droit face à la caméra au démarrage : c'est la position de repos.</p>
+    <label class="vt-cam-pick" title="Webcam utilisée pour le suivi"><span>Caméra</span><select class="vt-cam-sel"><option value="">Par défaut</option></select></label>
     <label class="switch"><input class="vt-body" type="checkbox"><span></span>Suivre le corps</label>
     <label class="switch"><input class="vt-mirror" type="checkbox" checked><span></span>Effet miroir</label>
     <div class="adjust">
@@ -45,7 +46,9 @@ export function initVtuber(v) {
     .vtuber .vt-meter b { position: absolute; top: 0; bottom: 0; width: 2px; background: rgba(255, 255, 255, .8); }
     .vtuber .vt-msg:empty, .vtuber .vt-body-msg:empty { display: none; }
     .vtuber .vt-cam { display: block; width: 100%; margin: 8px 0 6px; border-radius: 12px; background: #000; }
-    .vtuber .vt-cam[hidden], .vtuber .vt-calib[hidden] { display: none; }`;
+    .vtuber .vt-cam[hidden], .vtuber .vt-calib[hidden] { display: none; }
+    .vtuber .vt-cam-pick { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; }
+    .vtuber .vt-cam-pick select { flex: 1; min-width: 0; font: inherit; color: var(--ink, #1d2233); background: rgba(255,255,255,.7); border: 1px solid var(--hair); border-radius: 10px; padding: 6px 8px; }`;
   document.head.append(css);
 
   const q = (s) => el.querySelector(s);
@@ -70,11 +73,31 @@ export function initVtuber(v) {
   let track = null, bodyStatusT = 0;
   const bodyBox = q('.vt-body'), mirrorBox = q('.vt-mirror'), smooth = q('.vt-smooth'), cam = q('.vt-cam'), calib = q('.vt-calib');
   const bodyMsg = (s) => { q('.vt-body-msg').textContent = s; };
+  // webcam choice, kept on this computer (not in looks): machines often list virtual cameras
+  // (OBS, NDI…) first, and the default one may be busy or send nothing
+  const CAM_KEY = 'pangya-closet.vtuber-cam';
+  const camSel = q('.vt-cam-sel');
+  let camSaved = '';
+  try { camSaved = localStorage.getItem(CAM_KEY) || ''; } catch { /* private mode */ }
+  async function listCams() {
+    let cams = [];
+    try { cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput' && d.deviceId); } catch { /* no media devices */ }
+    const keep = camSel.value || camSaved;
+    camSel.replaceChildren(new Option('Par défaut', ''), ...cams.map((d, i) => new Option(d.label || `Caméra ${i + 1}`, d.deviceId)));
+    camSel.value = cams.some((d) => d.deviceId === keep) ? keep : '';
+  }
+  listCams();
+  navigator.mediaDevices?.addEventListener?.('devicechange', listCams);
+  camSel.onchange = () => {
+    camSaved = camSel.value;
+    try { localStorage.setItem(CAM_KEY, camSaved); } catch { /* private mode */ }
+    if (bodyBox.checked) bodyStart();
+  };
   async function bodyStart(opts) {
     bodyMsg('Chargement du suivi…');
     try {
       if (!track) {
-        track = (await import('./bodytrack.js?v=3')).createBodyTrack(v);
+        track = (await import('./bodytrack.js?v=4')).createBodyTrack(v);
         v.afterAnim = () => {
           track.apply();
           const now = performance.now();
@@ -85,11 +108,17 @@ export function initVtuber(v) {
         };
       }
       track.mirror = mirrorBox.checked; track.smooth = +smooth.value; track.preview = cam;
-      await track.start(opts);
+      await track.start({ deviceId: camSel.value || undefined, ...opts });
       cam.hidden = calib.hidden = false;
+      listCams(); // labels only show once the webcam is allowed
     } catch (e) {
       bodyBox.checked = false;
-      bodyMsg('Webcam refusée, absente ou suivi indisponible (' + (e.name || e.message) + ').');
+      const n = e.name || e.message;
+      bodyMsg(n === 'NotAllowedError' ? 'Webcam refusée : autorise la caméra pour l\'app dans les réglages du système.'
+        : ['AbortError', 'NotReadableError', 'OverconstrainedError', 'NotFoundError'].includes(n)
+          ? `Cette caméra ne démarre pas (${n}) : elle est peut-être utilisée par un autre logiciel. Choisis-en une autre.`
+          : 'Suivi indisponible (' + n + ').');
+      listCams();
     }
   }
   function bodyStop() {

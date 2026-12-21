@@ -388,6 +388,37 @@ def op_turtleneck(g, rect, seg=8):
     return True
 
 
+def boundary_loops(T, w):
+    """holes of a triangle list (vertex indices T, welded ids w): each loop as vertex indices,
+    ordered so that a fan over it faces the same way as the triangles around it."""
+    W = w[T]
+    rep, nxt = {}, {}
+    count = {}
+    for t, tw in zip(T, W):
+        for k in range(3):
+            a, b = tw[k], tw[(k + 1) % 3]
+            rep.setdefault(a, t[k])
+            key = (min(a, b), max(a, b))
+            count[key] = count.get(key, 0) + 1
+    for tw in W:
+        for k in range(3):
+            a, b = tw[k], tw[(k + 1) % 3]
+            if count[(min(a, b), max(a, b))] == 1:
+                nxt[b] = a  # the fill runs the edge the other way
+    loops, seen = [], set()
+    for s in nxt:
+        if s in seen:
+            continue
+        lp, x = [], s
+        while x in nxt and x not in seen:
+            seen.add(x)
+            lp.append(x)
+            x = nxt[x]
+        if x == s and len(lp) >= 3:
+            loops.append(np.array([rep[v] for v in lp]))
+    return loops
+
+
 def op_noears(g, tex_img):
     """turn an animal hood into a plain hood: the ear corners are pulled back onto the
     rounded hood (ellipsoid fitted on the hood below the ears), the inner-ear faces
@@ -421,8 +452,16 @@ def op_noears(g, tex_img):
         col = img[(uvc[:, 1] * hh).astype(int).clip(0, hh - 1), (uvc[:, 0] * ww).astype(int).clip(0, ww - 1)]
         pink = (col[:, 0] - col[:, 1] > 0.22) & (col[:, 0] > 0.55) & (P[T].mean(1)[:, 1] > head[1] + nh)
         drop |= pink
-        g.arr[pr["indices"]] = T[~drop].ravel()
-        keep_v.update(T[~drop].ravel().tolist())
+        before = {frozenset(w[lp]) for lp in boundary_loops(T, w)}
+        T = T[~drop]
+        # the inner-ear faces were the only cover of the ear's footprint: close the small holes
+        # they leave (the main openings of the hood were there before and stay)
+        fill = [lp for lp in boundary_loops(T, w) if len(lp) <= 8 and frozenset(w[lp]) not in before]
+        add = [(lp[0], lp[i], lp[i + 1]) for lp in fill for i in range(1, len(lp) - 1)]
+        if add:
+            T = np.concatenate([T, np.array(add, T.dtype)])
+        g.arr[pr["indices"]] = T.ravel()
+        keep_v.update(T.ravel().tolist())
     hood = P[sorted(keep_v)]
     hood = hood[hood[:, 1] > head[1]]
     if len(hood) < 20:
@@ -440,7 +479,20 @@ def op_noears(g, tex_img):
         T = g.arr[pr["indices"]].reshape(-1, 3)
         c3 = P[T].mean(1)
         flap = (c3[:, 2] < cz - 0.55 * rz) & (np.abs(c3[:, 0]) < 0.6 * rx) & (c3[:, 1] > head[1] + 0.4 * nh) & (c3[:, 1] < cy + 0.25 * ry)
-        g.arr[pr["indices"]] = T[~flap].ravel()
+        T, c3 = T[~flap], c3[~flap]
+        # teeth left on the cut rim: a triangle held by one edge hangs over the bangs with a gap
+        # beside it; drop them until the front rim is clean
+        front = (c3[:, 2] < cz - 0.3 * rz) & (c3[:, 1] > head[1])
+        for _ in range(4):
+            W = np.sort(w[T], 1)
+            E = np.concatenate([W[:, [0, 1]], W[:, [1, 2]], W[:, [0, 2]]])
+            _, inv, cnt = np.unique(E, axis=0, return_inverse=True, return_counts=True)
+            free = (cnt[inv.ravel()] == 1).reshape(3, -1).sum(0)
+            tooth = front & (free >= 2)
+            if not tooth.any():
+                break
+            T, c3, front = T[~tooth], c3[~tooth], front[~tooth]
+        g.arr[pr["indices"]] = T.ravel()
     up = P[:, 1] > cy
     e = np.sqrt((P[:, 0] / rx) ** 2 + ((P[:, 1] - cy) / ry) ** 2 + ((P[:, 2] - cz) / rz) ** 2)
     m = up & (e > 1)
@@ -634,7 +686,7 @@ def uv_mask(g, tex_name, size):
     return ndimage.binary_dilation(m, iterations=2)
 
 
-def skin_like(rgb, ref):
+def skin_like(rgb, ref, loose=False):
     """texels of the character's own skin colour (skin painted inside a garment texture)"""
     if ref is None:
         return np.zeros(rgb.shape[:2], bool)
@@ -643,7 +695,53 @@ def skin_like(rgb, ref):
     ch, rch = rgb / lum, ref / ref.sum()
     rl = ref.sum()
     l = lum[..., 0]
+    if loose:
+        # also the skin's hue at a lower saturation: pale highlights, skin fading into the grey
+        # left around the UV islands
+        def hue(c):
+            return np.degrees(np.arctan2(np.sqrt(3) * (c[..., 1] - c[..., 2]), 2 * c[..., 0] - c[..., 1] - c[..., 2]))
+        mx, mn = rgb.max(-1), rgb.min(-1)
+        sat = (mx - mn) / np.maximum(mx, 1e-4)
+        dh = np.abs((hue(rgb) - hue(ref[None, None]) + 180) % 360 - 180)
+        return (((np.linalg.norm(ch - rch, axis=-1) < 0.07) | ((dh < 12) & (sat > 0.1)))
+                & (l > 0.3 * rl) & (l < 1.4 * rl))
     return (np.linalg.norm(ch - rch, axis=-1) < 0.035) & (l > 0.45 * rl) & (l < 1.15 * rl)
+
+
+def skin_area(rgb, mask, ref):
+    """skin painted inside the garment, as whole patches. The strict colour test alone left
+    holes in the patches (shaded or JPEG-noisy skin texels) and a ragged rim (texels blending
+    skin into the fabric): those took the new pattern, stripe specks and a pale fringe inside
+    the skin, plain to see once the viewer darkens the skin."""
+    core = mask & skin_like(rgb, ref)
+    if not core.any():
+        return core
+    # the rim: texels of a skin-like colour next to the patch (blend of skin and fabric)
+    s = ndimage.binary_dilation(core, iterations=4, mask=mask & skin_like(rgb, ref, loose=True)) | core
+    # one-texel notches along the edge
+    s |= ndimage.binary_closing(s, iterations=1) & mask
+
+    # fabric specks inside a patch (most of their rim in the garment is skin) are skin
+    fab = mask & ~s
+    lab, k = ndimage.label(fab)
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
+        if sl is None:
+            continue
+        sl = tuple(slice(max(0, a.start - 1), a.stop + 1) for a in sl)
+        c = lab[sl] == i
+        n = c.sum()
+        if n >= 400:
+            continue
+        rim = ndimage.binary_dilation(c) & ~c & mask[sl]
+        # small: mostly skin around; larger (a pale highlight): skin all around
+        if rim.any() and s[sl][rim].mean() > (0.7 if n < 80 else 0.9):
+            s[sl] |= c
+    # skin specks on the fabric are fabric
+    lab, k = ndimage.label(s)
+    if k:
+        sizes = ndimage.sum(s, lab, range(1, k + 1))
+        s &= ~np.isin(lab, 1 + np.flatnonzero(sizes < 8))
+    return s
 
 
 _skin = {}
@@ -680,7 +778,7 @@ class Fabric:
     def __init__(self, img, mask, skin=None):
         rgb = np.asarray(img.convert("RGB").resize((TEX, TEX), Image.LANCZOS), np.float64) / 255
         self.uv = mask
-        m = mask & ~skin_like(rgb, skin)
+        m = mask & ~skin_area(rgb, mask, skin)
         if m.sum() < 50:
             m = mask
         self.rgb, self.mask = rgb, m
@@ -880,14 +978,23 @@ def tights_texture(pieces, tex_name, recipe, size=1024):
         p, _n = raster_positions(g, tex, size)
         ok = ~np.isnan(p[..., 0])
         pos[ok] = p[ok]
-    g = pieces[0][0]
+    # leg bones: a piece is skinned to some of them only, and a missing bone left the arc
+    # length at 0 on both legs: no dots, diamonds or stars at all (Cecilia R's polka dots came
+    # out plain black)
+    bone = {}
+    for gp, _, _ in pieces:
+        for k, b in gp.bone.items():
+            bone.setdefault(k, b)
     valid = ~np.isnan(pos[..., 0])
     X, Y, Z = (np.nan_to_num(pos[..., i]) for i in range(3))
     # leg axis at each height
     u = np.zeros_like(X)
     for side in ("R", "L"):
         try:
-            th, ca, ft = (g.bone[f"Bip01 {side} {b}"] for b in ("Thigh", "Calf", "Foot"))
+            th, ca = (bone[f"Bip01 {side} {b}"] for b in ("Thigh", "Calf"))
+            # one-piece legs skinned to thigh and calf only (Cecilia R, Kaz): the foot is
+            # put a shin's length below the knee
+            ft = bone.get(f"Bip01 {side} Foot", 2 * ca - th)
         except KeyError:
             continue
         m = valid & (np.sign(X) == np.sign(th[0]))

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Pangya Creator – habille tes persos PangYa</title>
-  <meta name="description" content="Pangya Creator : une app gratuite pour Windows, Mac et Linux. Habille les personnages de PangYa, change leurs couleurs, joue leurs animations et prends des captures.">
+  <title data-i18n="title">Pangya Creator – habille tes persos PangYa</title>
+  <meta name="description" data-i18n-attr="content:desc" content="Pangya Creator : une app gratuite pour Windows, Mac et Linux. Habille les personnages de PangYa, change leurs couleurs, joue leurs animations et prends des captures.">
   <meta name="theme-color" content="#fff5fa">
   <link rel="icon" type="image/png" href="favicon.png">
   <meta property="og:title" content="Pangya Creator">
@@ -16,7 +16,12 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <a class="skip" href="#main">Aller au contenu</a>
+  <a class="skip" href="#main" data-i18n="skip">Aller au contenu</a>
+
+  <div class="lang" role="group" aria-label="Langue / Language" hidden>
+    <button type="button" data-lang="fr" aria-pressed="true" lang="fr" aria-label="Français">FR</button>
+    <button type="button" data-lang="en" aria-pressed="false" lang="en" aria-label="English">EN</button>
+  </div>
 
   <main id="main">
 
@@ -24,9 +29,9 @@
     <header class="hero">
       <div class="wrap hero__inner">
         <div class="hero__text">
-          <p class="tag">✦ Gratuit · Windows, Mac et Linux</p>
+          <p class="tag" data-i18n="tag">✦ Gratuit · Windows, Mac et Linux</p>
           <h1>Pangya <span class="grad-text">Creator</span></h1>
-          <p class="lead">Habille tes persos PangYa préférés.<br>Choisis, colore, anime, capture !</p>
+          <p class="lead" data-i18n="lead">Jeu de dress-up avec les personnages du jeu PangYa, et de nombreux assets personnalisés !<br>Viens créer tes OCs</p>
 
           <!-- Lien de téléchargement : à changer ici ET dans la section « Rappel » plus bas -->
           <div class="dl" data-dl>
@@ -36,8 +41,8 @@
               <span data-dl-label>Télécharger pour Windows</span>
             </a>
             <p class="dl__meta" data-dl-meta>Version 1.2.0 · 176 Mo · Windows 10 et 11</p>
-            <div class="dl__pick" role="group" aria-label="Choisis ta machine" hidden>
-              <span class="dl__pick-label" aria-hidden="true">Ma machine :</span>
+            <div class="dl__pick" role="group" aria-label="Choisis ta machine" data-i18n-attr="aria-label:pickLabel" hidden>
+              <span class="dl__pick-label" aria-hidden="true" data-i18n="pick">Ma machine :</span>
               <button type="button" data-os="win" aria-pressed="true">Windows</button>
               <button type="button" data-os="mac" aria-pressed="false">Mac</button>
               <button type="button" data-os="linux" aria-pressed="false">Linux</button>
@@ -55,9 +60,14 @@
           <span class="sparkle s1" aria-hidden="true">✦</span>
           <span class="sparkle s2" aria-hidden="true">♡</span>
           <span class="sparkle s3" aria-hidden="true">✧</span>
-          <img src="outfits/hero.png" width="720" height="900"
-               alt="Un personnage de PangYa habillé d'une tenue pastel, prêt à jouer"
-               fetchpriority="high">
+          <picture>
+            <source srcset="outfits/hero.webp" type="image/webp">
+            <img src="outfits/hero.png" width="720" height="900"
+                 alt="Un personnage de PangYa habillé dans l'app, qui fait un cœur avec les mains" data-i18n-attr="alt:heroAlt"
+                 fetchpriority="high">
+          </picture>
+          <video class="hero__vid" data-src="outfits/hero.webm" width="720" height="900"
+                 muted loop playsinline preload="none" aria-hidden="true"></video>
         </figure>
       </div>
     </header>
@@ -65,27 +75,27 @@
     <!-- 2. GALERIE -->
     <section class="section" id="galerie" aria-labelledby="galerie-titre">
       <div class="wrap">
-        <h2 id="galerie-titre" class="reveal">Quelques looks <span aria-hidden="true">♡</span></h2>
-        <p class="sub reveal">Faits et animés avec l'app. Touche un look pour le voir en grand.</p>
+        <h2 id="galerie-titre" class="reveal" data-i18n="galTitle">Quelques looks <span aria-hidden="true">♡</span></h2>
+        <p class="sub reveal" data-i18n="galSub">Faits et animés avec l'app. Touche un look pour le voir en grand.</p>
 
         <!-- Pour changer un look : remplace look-XX.mp4 (la vidéo) et look-XX.jpg (l'image d'attente) dans /outfits/, mêmes noms. -->
         <ul class="gallery">
           <li class="reveal">
-            <button class="card" type="button" data-video="outfits/look-01.mp4" aria-label="Voir le look 1 en grand">
+            <button class="card" type="button" data-video="outfits/look-01.mp4" aria-label="Voir le look 1 en grand" data-i18n-attr="aria-label:look1">
               <video src="outfits/look-01.mp4" poster="outfits/look-01.jpg" width="600" height="750"
-                     muted loop playsinline preload="none" aria-label="Un personnage de PangYa habillé dans l'app, qui bouge en boucle"></video>
+                     muted loop playsinline preload="none" aria-label="Un personnage de PangYa habillé dans l'app, qui bouge en boucle" data-i18n-attr="aria-label:lookVid"></video>
             </button>
           </li>
           <li class="reveal">
-            <button class="card" type="button" data-video="outfits/look-02.mp4" aria-label="Voir le look 2 en grand">
+            <button class="card" type="button" data-video="outfits/look-02.mp4" aria-label="Voir le look 2 en grand" data-i18n-attr="aria-label:look2">
               <video src="outfits/look-02.mp4" poster="outfits/look-02.jpg" width="600" height="750"
-                     muted loop playsinline preload="none" aria-label="Un personnage de PangYa habillé dans l'app, qui bouge en boucle"></video>
+                     muted loop playsinline preload="none" aria-label="Un personnage de PangYa habillé dans l'app, qui bouge en boucle" data-i18n-attr="aria-label:lookVid"></video>
             </button>
           </li>
           <li class="reveal">
-            <button class="card" type="button" data-video="outfits/look-03.mp4" aria-label="Voir le look 3 en grand">
+            <button class="card" type="button" data-video="outfits/look-03.mp4" aria-label="Voir le look 3 en grand" data-i18n-attr="aria-label:look3">
               <video src="outfits/look-03.mp4" poster="outfits/look-03.jpg" width="600" height="750"
-                     muted loop playsinline preload="none" aria-label="Un personnage de PangYa habillé dans l'app, qui bouge en boucle"></video>
+                     muted loop playsinline preload="none" aria-label="Un personnage de PangYa habillé dans l'app, qui bouge en boucle" data-i18n-attr="aria-label:lookVid"></video>
             </button>
           </li>
         </ul>
@@ -95,35 +105,35 @@
     <!-- 3. CE QUE TU PEUX FAIRE -->
     <section class="section section--soft" aria-labelledby="faire-titre">
       <div class="wrap">
-        <h2 id="faire-titre" class="reveal">Ce que tu peux faire</h2>
+        <h2 id="faire-titre" class="reveal" data-i18n="doTitle">Ce que tu peux faire</h2>
         <ul class="features">
           <li class="feature reveal">
             <span class="feature__icon" aria-hidden="true">
               <svg viewBox="0 0 24 24"><path d="M8 3 4 6l2 4 2-1v12h8V9l2 1 2-4-4-3h-2a2 2 0 0 1-4 0z"/></svg>
             </span>
-            <h3>Habiller</h3>
-            <p>Mélange hauts, bas, coiffures et accessoires.</p>
+            <h3 data-i18n="f1h">Habiller</h3>
+            <p data-i18n="f1p">Mélange hauts, bas, coiffures et accessoires.</p>
           </li>
           <li class="feature reveal">
             <span class="feature__icon" aria-hidden="true">
               <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.9-.6-1.2-.6-2 0-.9.7-1.4 1.6-1.4H17a4 4 0 0 0 4-4c0-5-4-9-9-9z"/><circle cx="7.5" cy="11" r="1.4" fill="#fff"/><circle cx="10" cy="7" r="1.4" fill="#fff"/><circle cx="14.5" cy="7" r="1.4" fill="#fff"/></svg>
             </span>
-            <h3>Changer les couleurs</h3>
-            <p>Teinte chaque pièce, les cheveux et les yeux.</p>
+            <h3 data-i18n="f2h">Changer les couleurs</h3>
+            <p data-i18n="f2p">Teinte chaque pièce, les cheveux et les yeux.</p>
           </li>
           <li class="feature reveal">
             <span class="feature__icon" aria-hidden="true">
               <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
             </span>
-            <h3>Animer</h3>
-            <p>Fais danser, saluer ou swinguer ton perso.</p>
+            <h3 data-i18n="f3h">Animer</h3>
+            <p data-i18n="f3p">Fais danser, saluer ou swinguer ton perso.</p>
           </li>
           <li class="feature reveal">
             <span class="feature__icon" aria-hidden="true">
               <svg viewBox="0 0 24 24"><path d="M9 4 7.5 6H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2.5L15 4z"/><circle cx="12" cy="13" r="3.5" fill="#fff"/></svg>
             </span>
-            <h3>Capturer</h3>
-            <p>Garde une jolie image de ton look en un clic.</p>
+            <h3 data-i18n="f4h">Capturer</h3>
+            <p data-i18n="f4p">Garde une jolie image de ton look en un clic.</p>
           </li>
         </ul>
       </div>
@@ -132,29 +142,29 @@
     <!-- 3 bis. POUR ALLER PLUS LOIN -->
     <section class="section" aria-labelledby="plus-titre">
       <div class="wrap">
-        <h2 id="plus-titre" class="reveal">Pour aller plus loin <span aria-hidden="true">✧</span></h2>
+        <h2 id="plus-titre" class="reveal" data-i18n="moreTitle">Pour aller plus loin <span aria-hidden="true">✧</span></h2>
         <ul class="extras">
           <li class="extra reveal">
             <span class="feature__icon" aria-hidden="true">
               <svg viewBox="0 0 24 24"><path d="M8 3 4 6l2 4 2-1v12h8V9l2 1 2-4-4-3h-2a2 2 0 0 1-4 0z"/><path d="M12 12.2l.9 1.8 2 .3-1.45 1.4.35 2-1.8-.95-1.8.95.35-2-1.45-1.4 2-.3z" fill="#fff"/></svg>
             </span>
-            <h3>T-shirt personnalisé</h3>
-            <p>Crée ton propre t-shirt : choisis le tissu, pose tes images devant et derrière.</p>
+            <h3 data-i18n="x1h">T-shirt personnalisé</h3>
+            <p data-i18n="x1p">Crée ton propre t-shirt : choisis le tissu, pose tes images devant et derrière.</p>
           </li>
           <li class="extra reveal">
             <span class="feature__icon" aria-hidden="true">
               <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0h-2a5 5 0 0 1-10 0zm6 8h2v3h-2z"/></svg>
             </span>
-            <h3>Mode VTuber</h3>
-            <p>Ton perso parle avec ta voix. Avec la webcam, il bouge le buste et les bras comme toi.</p>
+            <h3 data-i18n="x2h">Mode VTuber</h3>
+            <p data-i18n="x2p">Ton perso parle avec ta voix. Avec la webcam, il bouge le buste et les bras comme toi.</p>
           </li>
           <li class="extra reveal">
             <span class="feature__icon" aria-hidden="true">
               <svg viewBox="0 0 24 24"><path d="M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-6v-2h5V7H4v3H2V6a1 1 0 0 1 1-1zM2 12a9 9 0 0 1 9 9H9a7 7 0 0 0-7-7zm0 4a5 5 0 0 1 5 5H5a3 3 0 0 0-3-3zm0 4h1v1H2z"/></svg>
             </span>
-            <h3>Sortie Spout en direct</h3>
-            <p>Envoie ton perso en temps réel dans OBS, Resolume ou TouchDesigner, fond transparent possible.</p>
-            <p class="extra__note">Windows seulement, avec la <a href="https://github.com/elisalien/pangya-closet">version code source</a>. Pas encore dans l'app.</p>
+            <h3 data-i18n="x3h">Sortie Spout en direct</h3>
+            <p data-i18n="x3p">Envoie ton perso en temps réel dans OBS, Resolume ou TouchDesigner, fond transparent possible.</p>
+            <p class="extra__note" data-i18n="x3note">Windows seulement, avec la <a href="https://github.com/elisalien/pangya-closet">version code source</a>. Pas encore dans l'app.</p>
           </li>
         </ul>
       </div>
@@ -163,22 +173,22 @@
     <!-- 4. COMMENT ÇA MARCHE -->
     <section class="section" aria-labelledby="etapes-titre">
       <div class="wrap">
-        <h2 id="etapes-titre" class="reveal">Comment ça marche</h2>
+        <h2 id="etapes-titre" class="reveal" data-i18n="stepsTitle">Comment ça marche</h2>
         <ol class="steps">
           <li class="step reveal">
             <span class="step__num" aria-hidden="true">1</span>
-            <h3>Télécharge</h3>
-            <p>Choisis ta machine : Windows, Mac ou Linux.</p>
+            <h3 data-i18n="s1h">Télécharge</h3>
+            <p data-i18n="s1p">Choisis ta machine : Windows, Mac ou Linux.</p>
           </li>
           <li class="step reveal">
             <span class="step__num" aria-hidden="true">2</span>
-            <h3>Ouvre</h3>
-            <p>Lance le fichier téléchargé, c'est prêt.</p>
+            <h3 data-i18n="s2h">Ouvre</h3>
+            <p data-i18n="s2p">Lance le fichier téléchargé, c'est prêt.</p>
           </li>
           <li class="step reveal">
             <span class="step__num" aria-hidden="true">3</span>
-            <h3>Crée ton look</h3>
-            <p>Choisis un perso et amuse-toi !</p>
+            <h3 data-i18n="s3h">Crée ton look</h3>
+            <p data-i18n="s3p">Choisis un perso et amuse-toi !</p>
           </li>
         </ol>
       </div>
@@ -190,7 +200,7 @@
         <div class="cta reveal">
           <span class="sparkle c1" aria-hidden="true">✦</span>
           <span class="sparkle c2" aria-hidden="true">♡</span>
-          <h2 id="rappel-titre">Prête, prêt ? À toi de jouer !</h2>
+          <h2 id="rappel-titre" data-i18n="ctaTitle">Prête, prêt ? À toi de jouer !</h2>
           <div class="dl" data-dl>
             <!-- Liens et tailles : voir RELEASE dans main.js. Ce lien Windows sert si JavaScript est coupé. -->
             <a class="btn-dl btn-dl--light" href="https://github.com/elisalien/pangya-closet/releases/download/v1.2.0/Pangya-Closet-Setup-1.2.0.exe" download data-dl-btn>
@@ -198,8 +208,8 @@
               <span data-dl-label>Télécharger pour Windows</span>
             </a>
             <p class="dl__meta" data-dl-meta>Version 1.2.0 · 176 Mo · Windows 10 et 11</p>
-            <div class="dl__pick" role="group" aria-label="Choisis ta machine" hidden>
-              <span class="dl__pick-label" aria-hidden="true">Ma machine :</span>
+            <div class="dl__pick" role="group" aria-label="Choisis ta machine" data-i18n-attr="aria-label:pickLabel" hidden>
+              <span class="dl__pick-label" aria-hidden="true" data-i18n="pick">Ma machine :</span>
               <button type="button" data-os="win" aria-pressed="true">Windows</button>
               <button type="button" data-os="mac" aria-pressed="false">Mac</button>
               <button type="button" data-os="linux" aria-pressed="false">Linux</button>
@@ -219,17 +229,18 @@
   <!-- 6. PIED DE PAGE -->
   <footer class="footer">
     <div class="wrap">
-      <p>Projet fan non officiel, sans lien avec les éditeurs de PangYa.</p>
-      <p><a href="https://github.com/elisalien/pangya-closet/issues">Me contacter</a></p>
+      <p data-i18n="foot">Projet fan non officiel, sans lien avec les éditeurs de PangYa.</p>
+      <p><a href="https://github.com/elisalien/pangya-closet/issues" data-i18n="contact">Me contacter</a></p>
     </div>
   </footer>
 
   <!-- Image en grand -->
-  <dialog class="lightbox" aria-label="Look en grand">
-    <button class="lightbox__close" type="button" aria-label="Fermer">×</button>
+  <dialog class="lightbox" aria-label="Look en grand" data-i18n-attr="aria-label:boxLabel">
+    <button class="lightbox__close" type="button" aria-label="Fermer" data-i18n-attr="aria-label:close">×</button>
     <video muted loop playsinline></video>
   </dialog>
 
+  <script src="i18n.js" defer></script>
   <script src="main.js" defer></script>
 </body>
 </html>

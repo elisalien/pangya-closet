@@ -33,8 +33,8 @@ self.addEventListener('fetch', (e) => {
   if (!u.pathname.startsWith(scope)) return;
   let rel;
   try { rel = decodeURIComponent(u.pathname.slice(scope.length)).toLowerCase(); } catch (err) { return; }
-  // data/hair and data/clothes ship with the app: the server answers them
-  if (/^data\/(hair|clothes)\//.test(rel)) return;
+  // data/hair, data/clothes and data/region_items ship with the app: the server answers them
+  if (/^data\/(hair|clothes|region_items)\//.test(rel)) return;
   if (rel === 'viewer/manifest.json' || rel.startsWith('data/')) e.respondWith(serve(rel));
 });
 

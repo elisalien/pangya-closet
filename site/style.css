@@ -66,7 +66,25 @@ a:hover { color: var(--rose-ink); }
 
 /* ---------- Hero ---------- */
 
-.hero { padding: 2.5rem 0 1.5rem; }
+/* Choix de la langue, en haut à droite */
+.lang {
+  position: absolute; top: .75rem; right: .75rem; z-index: 5;
+  display: flex; gap: 2px; padding: 3px;
+  background: rgba(255, 255, 255, .85); border-radius: 999px; box-shadow: var(--shadow);
+  backdrop-filter: blur(6px);
+}
+.lang[hidden] { display: none; }
+.lang button {
+  font: inherit; font-size: .85rem; font-weight: 900; letter-spacing: .03em;
+  min-width: 44px; min-height: 36px; padding: 0 .7rem;
+  border: 0; border-radius: 999px; background: transparent; color: var(--text-2); cursor: pointer;
+  transition: background .2s, color .2s;
+}
+.lang button:hover { color: var(--violet); }
+.lang button[aria-pressed="true"] { background: var(--grad-btn); color: #fff; }
+.lang button:focus-visible { outline: 3px solid var(--violet); outline-offset: 2px; }
+
+.hero { padding: 4rem 0 1.5rem; } /* place pour le choix de la langue */
 
 .hero__inner {
   display: grid;
@@ -154,7 +172,7 @@ h1 { font-size: clamp(2.6rem, 11vw, 4.4rem); letter-spacing: -.02em; }
   margin: 0;
   position: relative;
   justify-self: center;
-  width: min(360px, 82vw);
+  width: min(440px, 94vw);
 }
 .hero__art::before {
   content: "";
@@ -164,7 +182,12 @@ h1 { font-size: clamp(2.6rem, 11vw, 4.4rem); letter-spacing: -.02em; }
   opacity: .18;
   filter: blur(8px);
 }
-.hero__art img { position: relative; filter: drop-shadow(0 14px 22px rgba(108, 92, 255, .22)); }
+.hero__art img,
+.hero__vid { position: relative; filter: drop-shadow(0 14px 22px rgba(108, 92, 255, .22)); transition: opacity .4s ease; }
+/* the looping video sits exactly over the still picture and fades in once it plays */
+.hero__vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; pointer-events: none; }
+.hero__art.is-playing .hero__vid { opacity: 1; }
+.hero__art.is-playing img { opacity: 0; }
 
 .sparkle {
   position: absolute;
@@ -389,10 +412,10 @@ h2 { font-size: clamp(1.8rem, 6vw, 2.4rem); text-align: center; }
 
 @media (min-width: 900px) {
   .hero { padding: 4.5rem 0 3rem; }
-  .hero__inner { grid-template-columns: 1.1fr .9fr; text-align: left; gap: 3rem; }
+  .hero__inner { grid-template-columns: 1fr 1fr; text-align: left; gap: 2rem; }
   .dl { justify-items: start; }
   .cta .dl { justify-items: center; }
-  .hero__art { width: 100%; max-width: 420px; }
+  .hero__art { width: 100%; max-width: 560px; }
 
   .section { padding: 5rem 0; }
   .gallery { gap: 1.8rem; }

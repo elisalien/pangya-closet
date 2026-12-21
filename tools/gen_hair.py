@@ -42,7 +42,7 @@ EYE = (None, None)
 # id: (French name, scale tweak, vertical tweak in face heights (+ = down), hair thickness factor)
 GEN = {
     "pixie": ("Pixie bouclé (Hyper3D)", 1.0, 0.0, 1.0),
-    "ringlets": ("Anglaises anime (Hyper3D)", 0.85, 0.0, 0.55),
+    "ringlets": ("Anglaises anime (Hyper3D)", 0.85, -0.14, 0.55),
 }
 
 
@@ -160,11 +160,21 @@ def split(P, UV, idx, img):
     # the skin's top here is the hairline on the forehead: well below it, on the front, is face
     face = (c[:, 2] > front - 0.35 * (top - chin)) & (cy < top - 0.12 * (top - chin)) \
         & (np.abs(c[:, 0] - (sx.max() + sx.min()) / 2) < 0.75 * half)
-    feat = hair & face
-    print('  face features dropped', int(feat.sum()))
+    # the fringe hangs over the same place, down to the lashes: only the dark triangles at the
+    # height of the eyes (lashes, irises, the mouth below) are features. The eyes are found by
+    # their whites (bright, grey) on the face.
+    white = face & ~hair & (luma(col) > 0.8) & (sat < 0.12) & (cy > chin)
+    if white.sum() >= 4:
+        wy = cy[white]
+        cut = wy.max() + 0.1 * (wy.max() - wy.min())
+    else:
+        cut = np.inf  # no eyes found: every dark triangle on the face goes, as before
+    feat = hair & face & (cy < cut)
+    print('  face features dropped', int(feat.sum()), 'of', int((hair & face).sum()), 'dark tris on the face')
     global EYE
-    EYE = (float(np.median(cy[feat])) if feat.sum() > 10 else None, chin)
-    hair &= ~face
+    # eye height of the model: only when its eyes were found (their whites), for the fit
+    EYE = (float(np.median(cy[feat])) if white.sum() >= 4 and feat.sum() > 10 else None, chin)
+    hair &= ~feat
     print('  face skin', int(face_skin.sum()), 'tris, chin', round(chin, 3), 'top', round(top, 3))
     return hair, (face_skin if body else ~hair)
 
@@ -246,6 +256,16 @@ def shrinkwrap(qb, head, gap=1.02, thick=1.0):
     back = np.clip(-out[:, 2] / head.rz, 0, 1) ** 1.5
     below = np.maximum(0.25 - out[:, 1], 0)
     out[:, 1] -= 0.35 * below * back
+    # floor: the bins are coarse (15 degrees) and seat only the inner percentile, so some
+    # vertices (a fringe over the forehead, the deep inner layer) stay under the faces of the
+    # game heads and the forehead pokes through. Every vertex is kept on or above the fine
+    # envelope of every face (curly_hair.Head.radius) with the same gap.
+    rn = np.linalg.norm(out, axis=1)
+    dn = out / rn[:, None]
+    floor = head.radius(dn) * gap
+    low = rn < floor
+    print("  vertices lifted onto the head envelope", int(low.sum()))
+    out = dn * np.maximum(rn, floor)[:, None]
     return to_bone(head.C + out)
 
 
@@ -426,7 +446,14 @@ def main():
             print("  scale by width", round(s, 3), "by eye-chin", round(s_eye, 3))
         # design (x side, y up, z front) -> head bone (X down, Y side, Z front)
         Hf = h["chin"] - h["top"]
-        q = np.c_[sk["crown"] + dy * Hf - s * (P[:, 1] - top), s * (P[:, 0] - cx), h["front"] + s * (P[:, 2] - front)]
+        if EYE[0] is not None:
+            # the fringe ends where it ends on the model's own face: eyes on the game eyes,
+            # chin on the game chin (sized on the width, the fringe floated above the forehead)
+            s = s_eye * ks
+            X = h["eye"] + dy * Hf - s * (P[:, 1] - EYE[0])
+        else:
+            X = sk["crown"] + dy * Hf - s * (P[:, 1] - top)
+        q = np.c_[X, s * (P[:, 0] - cx), h["front"] + s * (P[:, 2] - front)]
         q = shrinkwrap(q, head, thick=thick)
         # normals of the moved surface, in head-bone space
         N = smooth_normals(q, idx)

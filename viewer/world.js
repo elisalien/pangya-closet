@@ -9,7 +9,7 @@
 // Lighting: the presets of the Ambiance tab become an editable rig (sky / ground light, key light
 // with the shadow, fill, rim, each with colour, intensity, direction) plus coloured point lights.
 import * as THREE from 'three';
-import { bodyRestore, bodyStretch } from './body.js?v=21';
+import { bodyRestore, bodyStretch, bodyFitClone } from './body.js?v=22';
 
 const WORLD_KEY = 'pangya-closet.world';
 const LIGHT_KEY = 'pangya-closet.lighting';
@@ -243,7 +243,8 @@ export function createWorld(ctx) {
       mixer: new THREE.AnimationMixer(root),
       // silhouette: the stretched bones push their children after the animation, as in the editor
       rig: { stretch: (src.rig?.stretch || []).filter((s) => pairs.has(s.obj)).map((s) => ({
-        obj: pairs.get(s.obj), a: s.a, l: s.l, before: s.before.clone(), after: s.after ? s.after.clone() : null })) },
+        obj: pairs.get(s.obj), a: s.a, l: s.l, before: s.before.clone(), after: s.after ? s.after.clone() : null })),
+        fit: bodyFitClone(src.rig?.fit, pairs) },
       clips: [], clip: null, action: null, speed: 1, offset: 0, paused: false,
     };
     // position: given, else next to the others

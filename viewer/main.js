@@ -10,9 +10,9 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { procItems, buildProc, jewelTexture, EARS } from './extras.js?v=72';
-import { decalUniforms, decalVertex, decalFragHead, decalFrag, marks, placeMarks, marksPanel, tattooPanel, makeup, makeupPanel, MAKEUP, MARKS, BAND_STYLES, faceMotion } from './marks.js?v=22';
+import { decalUniforms, decalVertex, decalFragHead, decalFrag, marks, placeMarks, marksPanel, tattooPanel, makeup, makeupPanel, MAKEUP, MARKS, BAND_STYLES, faceMotion } from './marks.js?v=24';
 import { TATTOOS, INKS } from './tattoos.js?v=3';
-import { body, BODY_ZERO, bodySliders, bodyIsDefault, makeRig, applyBody, bodyRestore, bodyStretch, bodyJiggle, disposeBody } from './body.js?v=21';
+import { body, BODY_ZERO, bodySliders, bodyIsDefault, makeRig, applyBody, bodyRestore, bodyStretch, bodyJiggle, bodyFit, disposeBody } from './body.js?v=22';
 import { createWorld } from './world.js?v=8';
 import { exportModel, EXPORT_KINDS } from './export.js?v=8';
 import { EYES as IRIS_SHAPES, IRIS_STYLES, ART_SIZE, drawIrisLayers, IRIS_GLSL, irisThumb } from './irises.js?v=14';
@@ -326,7 +326,8 @@ function screenWanted(now) {
   return paced(screenPace, now, fps);
 }
 
-// ---------- Spout output (local only: tools/serve.py relays the frames to a Spout sender) ----------
+// ---------- Spout output (tools/serve.py, or the desktop app on Windows, relays the frames to a Spout sender) ----------
+const SPOUT_RELAY = window.closet ? "l'app" : 'tools/serve.py';
 // The Spout picture is rendered on its own: fixed size, no panel offset, transparent background
 // kept as alpha, same camera and photo effects as the screen.
 const spout = {
@@ -556,7 +557,7 @@ function spoutStart() {
     ws.onclose = (e) => {
       if (!spout.socks.includes(ws)) return;
       if (e.code === 4000) status('Spout : une autre fenêtre envoie maintenant');
-      else if (spout.on && !spout.restarting) status('Spout : connexion perdue avec tools/serve.py', true);
+      else if (spout.on && !spout.restarting) status(`Spout : connexion perdue avec ${SPOUT_RELAY}`, true);
       spoutStop();
     };
     return ws;
@@ -602,6 +603,10 @@ async function spoutInit() {
   applySize();
   spout.fps = +$('spout-fps').value;
   $('server-restart').onclick = restartServer;
+  if (window.closet) { // desktop app: only the Spout sender restarts
+    $('server-restart').textContent = 'Redémarrer le sender Spout';
+    $('server-restart').title = 'Recrée le sender Spout (même nom), si un logiciel ne le voit plus';
+  }
   // viewer/?spout=1 (launch.ps1 -Spout): start the output right away
   const q = new URLSearchParams(location.search);
   if (q.get('size')) pickOption('spout-size', q.get('size')); // e.g. 1280x720
@@ -631,6 +636,7 @@ async function spoutStats() {
 // then resumes the Spout output if it was on.
 async function restartServer() {
   const b = $('server-restart');
+  const label = b.textContent;
   if (spout.restarting) return;
   const wasOn = spout.on;
   spout.restarting = true;
@@ -646,7 +652,7 @@ async function restartServer() {
       try { info = await fetch('/api/spout', { cache: 'no-store' }).then((x) => (x.ok ? x.json() : null)); } catch { info = null; }
       if (!info?.ready) await new Promise((res) => setTimeout(res, 250));
     }
-    if (!info?.ready) throw new Error(info ? `Spout indisponible : ${info.error || 'port occupé'}` : 'le serveur ne répond plus : relance launch.ps1');
+    if (!info?.ready) throw new Error(info ? `Spout indisponible : ${info.error || 'port occupé'}` : (window.closet ? "le sender Spout ne répond plus : relance l'app" : 'le serveur ne répond plus : relance launch.ps1'));
     spout.port = info.port;
     spout.name = info.name;
     status('Serveur redémarré');
@@ -656,7 +662,7 @@ async function restartServer() {
   } finally {
     spout.restarting = false;
     b.disabled = false;
-    b.textContent = 'Redémarrer le serveur';
+    b.textContent = label;
   }
 }
 
@@ -809,6 +815,10 @@ function tintKey(texName) {
   const n = (texName || 'none').toLowerCase();
   if (n.includes('skin')) return 'skin';
   if (n.includes('hair')) return 'hair';
+  // hairstyle textures named after their model (d_ha_16-01, mm_ha_05-01): hair too. Tinted
+  // as a garment they lost the hair texture's skin handling: the forehead patch under Max's
+  // ponytail fringe took the colour. Hair accessories (x_ha_a19: pins, ribbons) stay apart.
+  if (/(^|[^a-z])[a-z]{1,2}_ha_\d/.test(n)) return 'hair';
   return n;
 }
 function tintFor(key) {
@@ -817,7 +827,8 @@ function tintFor(key) {
   return tints.get(key);
 }
 // back of the skull painted in the hair colour (addTint, skin textures): the face model's depth
-// along its front direction uScalpF (bind space; x = front, y = back), band (x..y = fade-in
+// along its front direction uScalpF (bind space; x = front, y = back, z = height of the head
+// bone along uScalpU, w = top of the head along it), band (x..y = fade-in
 // along that depth, 0 = front, 1 = back; z = half width), colour = the hairstyle's own (linear,
 // w = on) unless the hair tint is set. See updateScalp.
 const scalpUniforms = {
@@ -825,6 +836,7 @@ const scalpUniforms = {
   uScalpB: { value: new THREE.Vector4(0.55, 0.75, 1, 0) },
   uScalpCol: { value: new THREE.Vector4(0, 0, 0, 0) },
   uScalpF: { value: new THREE.Vector3(0, 0, -1) },
+  uScalpU: { value: new THREE.Vector3(0, 1, 0) },
   uScalpTint: tintFor('hair').color,
   uScalpTintAmt: tintFor('hair').amount,
 };
@@ -865,9 +877,18 @@ const SKIN_PRESETS = [
   ['Ambre', '#8d5a37'], ['Cacao', '#74452a'], ['Ébène', '#5a3420'], ['Profond', '#3f2416'],
 ];
 // most frequent colour of the character's hand / face texture = its base skin colour
-function measureSkin() {
-  const out = modeSkin(state.base.hn || state.base.fc);
-  if (out) skinTone.ref.value.copy(out);
+// (run as the character loads, often before its textures are decoded: retried until they are.
+// Measured too early, the reference stayed at the previous character's or the default skin, and
+// the skin painted in the clothing textures, tested strictly against it, missed the skin tone)
+function measureSkin(tries = 30) {
+  const piece = state.base.hn || state.base.fc;
+  const out = modeSkin(piece);
+  if (!out) {
+    if (tries > 0) setTimeout(() => { if ((state.base.hn || state.base.fc) === piece) measureSkin(tries - 1); }, 150);
+    return;
+  }
+  skinTone.ref.value.copy(out);
+  markDirty();
   // the face is painted apart from the hands (its forehead often paler): the forehead skin
   // painted in the hair textures matches it, so the hair tells skin apart with this one
   skinTone.faceRef.value.copy(skinTone.ref.value);
@@ -974,7 +995,62 @@ function irisMask(texName, folder) {
   t.colorSpace = THREE.NoColorSpace;
   // one game texel of the mask in UV (the blink redraws the mask larger and smoothed: blinkShow)
   t.userData.px ||= { value: 0 };
+  if (!t.userData.checked) { t.userData.checked = true; upgradeIrisMask(t, texName, folder); }
   return t;
+}
+
+// Masks imported by the desktop app before 1.3.1 hold the iris alone, in grey (no mean
+// brightness in green, no eye opening in blue): the drawn irises were then cut by the ragged
+// game iris and the white of the eye was not redrawn. Such a mask is rebuilt here from the face
+// texture, with the importer's own code (app/web/lib/masks.js), once it and the face are in.
+let masksLib = null;
+async function upgradeIrisMask(t, texName, folder) {
+  const ready = (img) => img && (img.width || img.naturalWidth);
+  const wait = (get) => new Promise((res) => { const f = (n) => (ready(get()) || n > 300 ? res(get()) : setTimeout(() => f(n + 1), 100)); f(0); });
+  // (the blink may already show its own redrawn copy: the game mask is then kept aside)
+  const mask = await wait(() => t.userData.blinkOrig || t.image);
+  if (!ready(mask)) return;
+  const read = (img) => {
+    const c = document.createElement('canvas');
+    c.width = img.width || img.naturalWidth; c.height = img.height || img.naturalHeight;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(img, 0, 0);
+    return { w: c.width, h: c.height, data: g.getImageData(0, 0, c.width, c.height).data };
+  };
+  const m = read(mask);
+  // a grey mask: the three channels equal everywhere
+  for (let i = 0; i < m.w * m.h; i++) if (m.data[i * 4] !== m.data[i * 4 + 1] || m.data[i * 4] !== m.data[i * 4 + 2]) return;
+  const e = findTexture(texName, folder), path = Array.isArray(e) ? e[0] : e;
+  if (!path) return;
+  try {
+    masksLib ||= globalThis.PG?.irisMask ? Promise.resolve(globalThis.PG) : new Promise((res, rej) => {
+      const sc = document.createElement('script');
+      sc.src = '../lib/masks.js';
+      sc.onload = () => res(globalThis.PG);
+      sc.onerror = rej;
+      document.head.appendChild(sc);
+    });
+    const PG = await masksLib;
+    if (!PG?.irisMask || !PG.EYES?.[folder]?.length) return;
+    // the game face itself, decoded apart: the face texture may already show the blink's frames
+    const face = await createImageBitmap(await (await fetch(url(path))).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    const f = read(face);
+    face.close();
+    const rgba = PG.irisMask(f, PG.EYES[folder], PG.STYLE_EYES?.[folder]);
+    const c = document.createElement('canvas');
+    c.width = f.w; c.height = f.h;
+    c.getContext('2d').putImageData(new ImageData(rgba, f.w, f.h), 0, 0);
+    // the blink keeps its own copy of the mask: dropped, it takes the new one
+    if (t.userData.blinkOrig) t.userData.blinkOrig = c;
+    blink.frames?.iris?.delete(t);
+    t.image = c;
+    t.needsUpdate = true;
+    irisStyle.key = ''; // the drawn irises are fitted to the mask: refitted
+    irisStyle.measured = '';
+    updateIrisArt();
+  } catch (err) {
+    console.warn('masque des yeux non mis à jour', err);
+  }
 }
 
 // the face materials with an iris mask (the game face of the current character)
@@ -1058,6 +1134,22 @@ function fitIrises(shapes) {
       sw += h * h; su += h * h * (x + 0.5) / S;
     }
     if (sw > 0) u = su / sw;
+    // ... but the drawn iris must still cover the game iris (red channel): moved off it, the
+    // game iris left beside it was whitened and the eyes looked apart (Max: the opening is a
+    // thin slit, its middle is not where the game iris looks)
+    let r0 = 1, r1 = 0;
+    for (let y = Math.max(0, Math.floor((v - 1.5 * ry) * S)); y < Math.min(S, (v + 1.5 * ry) * S); y++) {
+      for (let x = Math.max(0, Math.floor((u0 - 1.6 * rx) * S)); x < Math.min(S, (u0 + 1.6 * rx) * S); x++) {
+        if (d[(y * S + x) * 4] < 128) continue;
+        r0 = Math.min(r0, x / S); r1 = Math.max(r1, (x + 1) / S);
+      }
+    }
+    if (r1 > r0) {
+      // and within a sixth of its radius of the game iris centre (where the game made it look)
+      const rc = (r0 + r1) / 2;
+      const lo = Math.max(r1 - 1.05 * rx, rc - rx / 6), hi = Math.min(r0 + 1.05 * rx, rc + rx / 6);
+      u = lo <= hi ? Math.min(Math.max(u, lo), hi) : rc;
+    }
     let y0 = 1, y1 = 0, n = 0;
     // a column band around the iris centre: the crease on the side stays out
     for (let y = Math.max(0, Math.floor((v - 2.2 * ry) * S)); y < Math.min(S, (v + 2.2 * ry) * S); y++) {
@@ -1101,7 +1193,7 @@ function updateIrisArt() {
   }
   markDirty();
 }
-Object.assign(window.__viewer, { irisStyle, updateIrisArt: () => updateIrisArt() }); // console debugging
+Object.assign(window.__viewer, { irisStyle, eyeTint, upgradeIrisMask, updateIrisArt: () => updateIrisArt() }); // console debugging
 
 // depth (view units) by which the skin patches of hair textures are pushed back behind the face
 const HAIR_SKIN_BACK = 0.03;
@@ -1261,6 +1353,9 @@ function addTint(material, key, iris, nail) {
           vec4 art = 0.4 * textureLod(uIrisArt, vMapUv, artLod)
             + 0.15 * (textureLod(uIrisArt, vMapUv + ao, artLod) + textureLod(uIrisArt, vMapUv - ao, artLod)
             + textureLod(uIrisArt, vMapUv + vec2(ao.x, -ao.y), artLod) + textureLod(uIrisArt, vMapUv + vec2(-ao.x, ao.y), artLod));
+          // coverage: the blurred edge reaches full a little outside the drawn outline, so the iris
+          // edge melts into the lid line rather than into a pale band of white (small irises: Max)
+          float cov = min(art.a * 1.6, 1.0);
           vec3 base = tg;
           vec3 ic = irisColor(art, base, pow(uIrisAccent, vec3(1.0 / 2.2)), uIrisAccentAmt);
           // cut by the eye opening (blue channel of the mask: iris + white of the eye, which the
@@ -1277,11 +1372,15 @@ function addTint(material, key, iris, nail) {
           // stays, recoloured; whitened, it drew a pale band under the lash line)
           float nearK = 0.0;
           for (int k = 0; k < 2; k++) nearK = max(nearK, (1.0 - smoothstep(1.12, 1.3, length((vMapUv - uIrisEll[k].xy) / uIrisEll[k].zw))) * step(vMapUv.y, uIrisEll[k].y));
-          float rest = (1.0 - art.a) * (1.0 - farI) * max(max(smoothstep(0.05, 0.4, im), ea), open * notWhite);
+          float rest = (1.0 - cov) * (1.0 - farI) * max(max(smoothstep(0.05, 0.4, im), ea), open * notWhite);
           // the whole white of the eye is redrawn clean: the game's (128 px, grey smudges, dark
           // specks, the iris' blurred edge) looked dirty next to the sharp drawn iris. Dark
           // texels far from the iris (lash marks inside the opening) stay
-          rest = max(rest, (1.0 - art.a) * open * (1.0 - farI * (1.0 - smoothstep(0.35, 0.6, l0))));
+          // (lash marks are kept below and above the iris, not beside it: there the dark texels are
+          // the game iris' own outline, which showed as a dark bar next to Max's drawn iris)
+          float farW = 1.0;
+          for (int k = 0; k < 2; k++) farW = min(farW, smoothstep(1.12, 1.3, length((vMapUv - uIrisEll[k].xy) / uIrisEll[k].zw * vec2(0.7, 1.0))));
+          rest = max(rest, (1.0 - cov) * open * (1.0 - farW * (1.0 - smoothstep(0.35, 0.6, l0))));
           rest *= 1.0 - uIrisLid * nearK;
           // shaded like an anime eye white: the upper lid's shadow at the top, light below
           float dy = 9.0, dd = 9.0;
@@ -1297,7 +1396,7 @@ function addTint(material, key, iris, nail) {
             + texture2D(uIris, vMapUv + vec2(0.0, sp.y)).b + texture2D(uIris, vMapUv - vec2(0.0, sp.y)).b);
           white *= mix(0.8, 1.0, smoothstep(0.5, 1.0, bb));
           diffuseColor.rgb = mix(diffuseColor.rgb, pow(white, vec3(2.2)), uIrisOn * rest);
-          diffuseColor.rgb = mix(diffuseColor.rgb, pow(clamp(ic, 0.0, 1.0), vec3(2.2)), uIrisOn * art.a * open);
+          diffuseColor.rgb = mix(diffuseColor.rgb, pow(clamp(ic, 0.0, 1.0), vec3(2.2)), uIrisOn * cov * open);
         }
       }
       #endif`;
@@ -1308,7 +1407,7 @@ uniform vec3 uTintBase;
 uniform vec3 uSkinRef;
 uniform vec3 uSkinTarget;
 uniform float uSkinAmt;
-${faceTex ? 'uniform vec4 uScalp;\nuniform vec4 uScalpB;\nuniform vec4 uScalpCol;\nuniform vec3 uScalpF;\nuniform vec3 uScalpTint;\nuniform float uScalpTintAmt;\n' : ''}${tightsTex || xfer ? 'uniform float uTightsOn;\nuniform float uTightsA;\nuniform sampler2D uTightsSkin;\n' : ''}${xfer ? 'uniform sampler2D uTightsMap;\nvarying vec2 vUvT;\n' : ''}// 0..1: how much a texel (sRGB) looks like the character's skin. Chromaticity must be close;
+${faceTex ? 'uniform vec4 uScalp;\nuniform vec4 uScalpB;\nuniform vec4 uScalpCol;\nuniform vec3 uScalpF;\nuniform vec3 uScalpU;\nuniform vec3 uScalpTint;\nuniform float uScalpTintAmt;\n' : ''}${tightsTex || xfer ? 'uniform float uTightsOn;\nuniform float uTightsA;\nuniform sampler2D uTightsSkin;\n' : ''}${xfer ? 'uniform sampler2D uTightsMap;\nvarying vec2 vUvT;\n' : ''}// 0..1: how much a texel (sRGB) looks like the character's skin. Chromaticity must be close;
 // brightness may drop to shadowed skin but not to dark hair. loose = skin textures (shaded, blush).
 vec3 rgb2hsv(vec3 c) {
   vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
@@ -1449,8 +1548,31 @@ vec3 skinEdgeDelta(vec3 c, vec3 avgF) {
             vec3 sb = pow(max(textureLod(map, vMapUv, lodB).rgb, 0.0), vec3(1.0 / 2.2));
             vec3 cb = sb / max(sb.r + sb.g + sb.b, 1e-4);
             hairSkin *= smoothstep(0.3, 0.55, dot(cb - ch, hs) / max(dot(hs, hs), 1e-5));
+            // brown or black hair painted over a skin background (no mask: Azer's hairline,
+            // sideburns and nape fade into the skin). Hair and skin share the hue and differ by
+            // brightness only, so the test above is off and the fading texels took the hair
+            // tint, a coloured rim on the forehead and down the neck. Here the share of skin is
+            // read on the brightness, between the hair's dominant colour (uTintBase, skin left
+            // out) and the skin, for texels of that hue family next to a skin area.
+            if (uTintBase.x >= 0.0) {
+              vec3 lwH = vec3(0.299, 0.587, 0.114);
+              float lh = dot(uTintBase, lwH), lsk = dot(refT, lwH);
+              if (lsk - lh > 0.2) {
+                float tl = clamp((dot(srgb, lwH) - lh) / (lsk - lh), 0.0, 1.0);
+                vec3 cd = uTintBase / max(uTintBase.r + uTintBase.g + uTintBase.b, 1e-4);
+                float offL = length(cn - mix(cd, cs, tl));
+                float dhL = abs(mod(hueOf(srgb) - hueOf(refT) + 180.0, 360.0) - 180.0);
+                float tlB = clamp((dot(sb, lwH) - lh) / (lsk - lh), 0.0, 1.0);
+                // hair of the skin's own chromaticity only (the case the test above leaves out):
+                // the highlights of a red or auburn hair (Hana) also run towards the skin
+                hairSkin = max(hairSkin, tl * (1.0 - smoothstep(0.035, 0.06, offL))
+                  * (1.0 - smoothstep(25.0, 40.0, dhL)) * smoothstep(0.25, 0.45, tlB)
+                  * (1.0 - smoothstep(0.05, 0.08, length(cd - cs))));
+              }
+            }
           }
           sw = max(sw, hairSkin);
+        
         }
         #endif` : ''}
         float l = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
@@ -1465,10 +1587,15 @@ vec3 skinEdgeDelta(vec3 c, vec3 avgF) {
           vec3 ah = rgb2hsv(avg);
           vec3 th = rgb2hsv(pow(uTint, vec3(1.0 / 2.2)));
           vec3 ph = rgb2hsv(srgb);
-          vec3 sh = vec3(fract(ph.x + th.x - ah.x + 1.0),
-                         clamp(th.y + (ph.y - ah.y), 0.0, 1.0),
-                         clamp(ph.z * th.z / max(ah.z, 0.05), 0.0, 1.0));
-          vec3 shifted = hsv2rgb(sh);
+          // saturation is scaled, not offset: an offset gave near-grey texels (white parts, fold
+          // shading, JPEG noise) the full target saturation on their random hue, a pixelated
+          // rainbow over light areas. Raised saturation follows 1 - (1 - s)^k, so it stays <= 1.
+          float k = th.y / max(ah.y, 0.1);
+          float sat = clamp(k > 1.0 ? 1.0 - pow(1.0 - ph.y, k) : ph.y * k, 0.0, 1.0);
+          float val = clamp(ph.z * th.z / max(ah.z, 0.05), 0.0, 1.0);
+          // a texel's hue is only trusted where it has colour; near grey it takes the target hue
+          float wh = smoothstep(0.12, 0.3, ph.y) * smoothstep(0.08, 0.2, ph.z);
+          vec3 shifted = mix(hsv2rgb(vec3(th.x, sat, val)), hsv2rgb(vec3(fract(ph.x + th.x - ah.x + 1.0), sat, val)), wh);
           float rel = dot(srgb, vec3(0.299, 0.587, 0.114)) / max(dot(avg, vec3(0.299, 0.587, 0.114)), 0.05);
           vec3 tg = pow(uTint, vec3(1.0 / 2.2));
           vec3 byLum = rel <= 1.0 ? tg * rel : tg + (rel - 1.0) * (1.0 - tg) * 0.6;
@@ -1585,7 +1712,11 @@ vec3 skinEdgeDelta(vec3 c, vec3 avgF) {
         // the skin atlas at the leg's UVs (uvT, -1 off the leg). T = S (1 - a) + thread * a (see
         // the tights block of skin textures); the skin share is the item's own skin, already in
         // the chosen tone with its painted shading.
-        if (uTightsOn > 0.5 && vUvT.x > -0.5 && sw > 0.0) {
+        // the triangle lies on the leg (uvT): the loose skin test is enough. The strict one let
+        // the painted highlights and shadows of the thigh fail, bare skin stripes between bands
+        // of tights
+        float swX = max(sw, skinWeightR(srgb, true, uSkinRef));
+        if (uTightsOn > 0.5 && vUvT.x > -0.5 && swX > 0.0) {
           vec3 S = pow(max(texture2D(uTightsSkin, vUvT).rgb, 0.0), vec3(1.0 / 2.2));
           vec3 T = pow(max(texture2D(uTightsMap, vUvT).rgb, 0.0), vec3(1.0 / 2.2));
           vec3 dT = abs(T - S);
@@ -1594,7 +1725,7 @@ vec3 skinEdgeDelta(vec3 c, vec3 avgF) {
           if (uTightsA < 0.0) aE = 1.0 - clamp(dot(T, lwT) / max(dot(S, lwT), 0.02), 0.0, 1.0);
           vec3 cur = pow(max(diffuseColor.rgb, 0.0), vec3(1.0 / 2.2));
           vec3 Tn = clamp(T - S * (1.0 - aE) + cur * (1.0 - aE), 0.0, 1.0);
-          diffuseColor.rgb = mix(diffuseColor.rgb, pow(Tn, vec3(2.2)), sw);
+          diffuseColor.rgb = mix(diffuseColor.rgb, pow(Tn, vec3(2.2)), swX);
         }
         #endif` : ''}${oskin ? `
         // another character's hair: its hairline skin (painted for its owner's face) takes this
@@ -1615,7 +1746,12 @@ vec3 skinEdgeDelta(vec3 c, vec3 avgF) {
           // surfaces turned to the back (head frame), past the front of the ears
           float back = -dot(normalize(vBindNrm), uScalpF);
           float ws = smoothstep(-0.25, 0.05, back) * smoothstep(uScalpB.x, uScalpB.y, dz)
-            * (1.0 - smoothstep(uScalpB.z * 0.9, uScalpB.z * 1.05, abs(vBindPos.x)));
+            * (1.0 - smoothstep(uScalpB.z * 0.9, uScalpB.z * 1.05, abs(vBindPos.x)))
+          // the skull only: not the neck under it (the head bone sits at the jaw; the nape skin
+          // below the hairline took the hair colour, a dark or tinted glow down the neck) nor the
+          // back of the ears (the widest parts of the face model)
+            * smoothstep(0.12, 0.3, (dot(vBindPos, uScalpU) - uScalp.z) / max(uScalp.w - uScalp.z, 1e-3))
+            * (1.0 - smoothstep(uScalpB.z * 0.72, uScalpB.z * 0.82, abs(vBindPos.x)));
           // the inside of the face mask, seen through the open back of the skull (Kooh): the
           // face's own front would show from behind, eyes and all
           if (!gl_FrontFacing) ws = 1.0;
@@ -1799,7 +1935,12 @@ function updateMarks(tries = 0) {
     for (const m of skinned(Object.values(state.base).flatMap((e) => e.meshes))) {
       const i = m.skeleton.bones.findIndex((b) => b.name === name);
       if (i < 0) continue;
-      p = new THREE.Vector3().setFromMatrixPosition(m.skeleton.boneInverses[i].clone().invert().premultiply(m.bindMatrixInverse));
+      // bind pose of the bone in geometry space, where the decals are placed (vBindPos). Not
+      // bindMatrixInverse: in 'attached' mode three.js rebuilds it from matrixWorld each frame,
+      // so the root lifted by the height slider (feet back on the ground) shifted every tattoo.
+      // Nor the body's boneInverses (applyBody): the bind pose before the silhouette.
+      const inv = (m.skeleton._inv0 || m.skeleton.boneInverses)[i];
+      p = new THREE.Vector3().setFromMatrixPosition(inv.clone().invert().premultiply(m.bindMatrix.clone().invert()));
       break;
     }
     bindOf.set(name, p);
@@ -2153,7 +2294,7 @@ function procFit(kind) {
   return { matrix, params };
 }
 
-Object.assign(window.__viewer, { procFit: (kind) => procFit(kind), fitHairUnderHat: () => fitHairUnderHat(), earVerts: () => earVerts(), eyeCenter: () => eyeCenter() }); // console debugging
+Object.assign(window.__viewer, { procFit: (kind) => procFit(kind), fitHairUnderHat: () => fitHairUnderHat(), fitOverHood: () => fitOverHood(), earVerts: () => earVerts(), eyeCenter: () => eyeCenter() }); // console debugging
 
 // Lowest point of the character's ears in head-bone space ({up, side, front}): the face model
 // carries the ears, they are its widest part; the lobe is the bottom of that part.
@@ -2853,7 +2994,7 @@ function disposePiece(entry) {
     m.userData.extraBones?.forEach((b) => b.removeFromParent());
     (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => x.dispose());
     // procedural pieces own their geometry (rebuilt on each refit); GLB geometry stays cached
-    if ((entry.item?.proc || m.userData.hatGeo) && !m.userData.bustGeo) m.geometry.dispose();
+    if ((entry.item?.proc || m.userData.hatGeo || m.userData.hoodGeo) && !m.userData.bustGeo) m.geometry.dispose();
     m.skeleton?.dispose(); // bone texture of the per-piece skeleton
     disposeBody(m);
   });
@@ -3096,6 +3237,99 @@ function fitHairUnderHat() {
   return moved;
 }
 
+// Head accessories over a hood: headphones, earmuffs, hats, animal ears worn with a hoodie sit on
+// the head, inside the hood, which covers them. Each connected piece of them is moved outward
+// (along the direction from the skull centre, by one distance per piece) until it clears the
+// hood: a cup moves out whole, a headband grows round the hood. Skin and hair are left alone
+// (a face piece "!FC" carries its own copy of the face).
+const HOOD_SLOTS = ['hat', 'face', 'face_acc', 'ears'];
+function fitOverHood() {
+  if (!state) return;
+  const pieces = HOOD_SLOTS.flatMap((s) => state.equipped[s]?.meshes || [])
+    .filter((m) => m.isSkinnedMesh && ![].concat(m.material).some((x) => x.userData.tintKey === 'skin' || x.userData.tintKey === 'hair'));
+  // back to the pieces as made
+  for (const m of HOOD_SLOTS.flatMap((s) => state.equipped[s]?.meshes || [])) {
+    const hg = m.userData.hoodGeo;
+    if (!hg?.moved) continue;
+    m.geometry.attributes.position.array.set(hg.pos0);
+    m.geometry.attributes.position.needsUpdate = true;
+    m.geometry.computeBoundingSphere();
+    hg.moved = false;
+  }
+  const top = state.equipped.top;
+  const head = state.bones.get('Bip01_Head');
+  const hd = heads[state.char.folder];
+  if (!top || !pieces.length || !head || !hd?.skull) return;
+  const shell = top.meshes.filter((m) => m.visible && m.isSkinnedMesh
+    && ![].concat(m.material).some((x) => x.userData.tintKey === 'skin' || x.userData.tintKey === 'hair'));
+  if (!shell.length) return;
+  state.root.updateMatrixWorld(true);
+  const headInv = head.matrixWorld.clone().invert();
+  const { Hs, c } = skullCentre(hd);
+  const H = hatShell(shell.map((m) => ({
+    P: headPoints(m.geometry.attributes.position, headMatrices(m, headInv), c),
+    tris: shellTris(m.geometry, m.material, () => false),
+  })));
+  // a hood: the top covers the crown (a collar or a scarf does not)
+  const { NA } = HG;
+  let crown = 0;
+  for (let k = 0; k < 3 * NA; k++) if (Number.isFinite(H[k])) crown++;
+  if (crown < 1.5 * NA) return;
+  const margin = 0.025 * Hs, hv = [0, 0];
+  const inv = new THREE.Matrix4(), p = new THREE.Vector3();
+  for (const m of pieces) {
+    const g = m.geometry, idx = g.index;
+    if (!idx) continue;
+    const M = headMatrices(m, headInv);
+    const P = headPoints(g.attributes.position, M, c);
+    // connected pieces of this mesh (vertices welded by position: UV seams do not split a cup)
+    const n = g.attributes.position.count, root = new Int32Array(n).map((_, i) => i);
+    const find = (i) => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
+    const same = new Map();
+    const pos = g.attributes.position.array;
+    for (let v = 0; v < n; v++) {
+      const k = `${pos[v * 3].toFixed(4)},${pos[v * 3 + 1].toFixed(4)},${pos[v * 3 + 2].toFixed(4)}`;
+      if (same.has(k)) root[find(v)] = find(same.get(k)); else same.set(k, v);
+    }
+    const used = new Uint8Array(n);
+    for (let t = 0; t < idx.count; t += 3) {
+      const a = idx.getX(t), b = idx.getX(t + 1), d = idx.getX(t + 2);
+      used[a] = used[b] = used[d] = 1;
+      root[find(b)] = find(a); root[find(d)] = find(a);
+    }
+    // per piece: how far its deepest point is under the hood
+    const need = new Map();
+    for (let v = 0; v < n; v++) {
+      if (!used[v]) continue;
+      const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2], r = Math.hypot(x, y, z);
+      if (!r) continue;
+      const lat = latOf(x, r);
+      if (lat >= HG.LAT) continue;
+      gridAt(H, lat, Math.atan2(y, z), hv);
+      if (hv[1] < 0.5 || r < 0.5 * hv[0]) continue; // no hood there, or deep inside the head
+      const d = hv[0] + margin - r;
+      if (d > 0) { const k = find(v); need.set(k, Math.max(need.get(k) || 0, d)); }
+    }
+    if (!need.size) continue;
+    if (!m.userData.hoodGeo) {
+      m.geometry = g.clone(); // own copy: the attributes are shared with the face and the caches
+      m.userData.hoodGeo = { pos0: m.geometry.attributes.position.array.slice(), moved: false };
+    }
+    const out = m.geometry.attributes.position.array;
+    for (let v = 0; v < n; v++) {
+      const d = need.get(find(v));
+      if (!d) continue;
+      const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2], r = Math.hypot(x, y, z) || 1;
+      const s = Math.min(d, 0.35 * Hs) / r + 1;
+      p.set(x * s, y * s, z * s).add(c).applyMatrix4(inv.fromArray(M, v * 16).invert());
+      out[v * 3] = p.x; out[v * 3 + 1] = p.y; out[v * 3 + 2] = p.z;
+    }
+    m.userData.hoodGeo.moved = true;
+    m.geometry.attributes.position.needsUpdate = true;
+    m.geometry.computeBoundingSphere();
+  }
+}
+
 // body pieces: hidden when an equipped item replaces or covers them, unless forced in the panel.
 // state.vis[code] = { vis, manual, by: name of what hides it }
 // A few hats are flagged by the game as hiding the hair (!HA) but carry no hair of their own
@@ -3119,7 +3353,17 @@ function refreshVisibility() {
   if (!state) return;
   const by = new Map();
   const mark = (code, name) => { if (code && !by.has(code)) by.set(code, name); };
-  for (const e of Object.values(state.equipped)) {
+  // a bottom worn under a top that covers the hips (!PV: sweater dresses, dresses, sailor
+  // uniforms): the top's hem went through the skirt. As in the game, where such a top takes the
+  // bottom's place, the bottom steps aside while that top is worn (kept equipped).
+  const bottom = state.equipped.bottom, top = state.equipped.top;
+  const under = !!(bottom && top && top.item.hides?.includes('pv'));
+  if (bottom) {
+    bottom.meshes?.forEach((m) => { m.visible = !under; });
+    bottom.hiddenBy = under ? itemName(top.item) : null;
+  }
+  for (const [slot, e] of Object.entries(state.equipped)) {
+    if (slot === 'bottom' && under) continue;
     const name = itemName(e.item);
     [e.item.replaces, ...(e.item.subs || []).map((s) => s.replaces)].forEach((c) => mark(c, name));
     const bare = bareHairHider(e);
@@ -3152,6 +3396,7 @@ function refreshVisibility() {
   updateScalp();
   buildColors();
   fitHairUnderHat();
+  fitOverHood();
   // the chest follows the outside of what is visible
   if (body.bust) updateBody();
 }
@@ -3176,8 +3421,16 @@ function updateScalp(tries = 20) {
     // front of the head in the mesh's bind space: the head bone's +Z (see tools/hair_variants.py)
     const sk = m0.skeleton, i = sk?.bones.findIndex((b) => b.name === 'Bip01_Head') ?? -1;
     const f = new THREE.Vector3(0, 0, -1);
-    if (i >= 0) f.set(0, 0, 1).transformDirection(m0.bindMatrix.clone().invert().multiply(sk.boneInverses[i].clone().invert()));
-    let lo = Infinity, hi = -Infinity, half = 0;
+    // up: the head bone's -X; origin: the head bone (at the jaw)
+    const u = new THREE.Vector3(0, 1, 0);
+    let u0 = -Infinity;
+    if (i >= 0) {
+      const hm = m0.bindMatrix.clone().invert().multiply(sk.boneInverses[i].clone().invert());
+      f.set(0, 0, 1).transformDirection(hm);
+      u.set(-1, 0, 0).transformDirection(hm);
+      u0 = new THREE.Vector3().applyMatrix4(hm).dot(u);
+    }
+    let lo = Infinity, hi = -Infinity, half = 0, top = -Infinity, bot = Infinity;
     const p = new THREE.Vector3();
     for (const m of fc.meshes) {
       const pa = m.geometry.attributes.position;
@@ -3185,13 +3438,17 @@ function updateScalp(tries = 20) {
         p.fromBufferAttribute(pa, k);
         const d = p.dot(f);
         lo = Math.min(lo, d); hi = Math.max(hi, d); half = Math.max(half, Math.abs(p.x));
+        top = Math.max(top, p.dot(u)); bot = Math.min(bot, p.dot(u));
       }
     }
-    scalpBox.set(m0.geometry, { f, lo, hi, half });
+    // no head bone: the band starts from the bottom of the face model
+    if (!isFinite(u0)) u0 = bot;
+    scalpBox.set(m0.geometry, { f, lo, hi, half, u, u0, top });
   }
   const b = scalpBox.get(m0.geometry);
   U.uScalpF.value.copy(b.f);
-  U.uScalp.value.set(b.hi, b.lo, 0, 0);
+  U.uScalpU.value.copy(b.u);
+  U.uScalp.value.set(b.hi, b.lo, b.u0, b.top);
   U.uScalpB.value.set(0.25, 0.35, b.half, 0);
   const c = dominantColor('hair');
   if (c) {
@@ -3280,7 +3537,7 @@ function applyTights() {
   if (t) {
     const covered = new Set();
     for (const [slot, e] of Object.entries(state.equipped)) {
-      if (slot === 'tights') continue;
+      if (slot === 'tights' || e.hiddenBy) continue; // a bottom stepped aside (refreshVisibility) covers nothing
       [e.item.replaces, ...(e.item.subs || []).map((s) => s.replaces), ...(e.item.hides || [])].forEach((c) => c && covered.add(c));
     }
     const code = new Map([t, ...(t.subs || [])].map((p) => [p.model, p.replaces]));
@@ -3514,6 +3771,9 @@ function updateBody(refit = false) {
   applyBody(state.rig, bodyPieces(), state.bones, state.root);
   followBody();
   markDirty();
+  // the bust moves the vertices themselves (bustMesh), where the tattoos and marks are placed
+  // in bind space: placed again on the new surface, else a chest tattoo floats off it
+  if (body.bust !== updateBody.bust) { updateBody.bust = body.bust; queueMarks(); }
   const key = `${body.height}|${body.weight}`;
   if (!refit || key === bodyFitted) return;
   clearTimeout(bodyRefit);
@@ -4135,7 +4395,10 @@ function buildSections() {
       // the legs with the bottom, the torso and whole-body sets with the top
       const tz = { face: ['face'], upper: ['arm', 'torso', 'full'], hands: ['arm'], lower: ['leg', 'full'] }[z.id];
       box.appendChild(section('tatouages-' + z.id, 'Tatouages',
-        tattooPanel(tz, skinHex, () => { updateMarks(); buildSections(); scheduleCommit(); })));
+        tattooPanel(tz, skinHex, (rebuild) => {
+          if (rebuild) { updateMarks(); buildSections(); } else queueMarks(); // fit sliders: once per frame
+          scheduleCommit();
+        })));
     }
     if (slot === 'piercings' && cur) box.appendChild(section('piercings-portes', 'Piercings portés', piercingPanel(slot)));
     if (slot === 'earrings') { const b = builtinEarringsEl(); if (b) box.appendChild(section('origine', 'Boucles d\'oreilles d\'origine', b)); }
@@ -5359,29 +5622,45 @@ async function exportVideo() {
   a.paused = true;
   state.action = a;
   const wait = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
+  const pose = (i, vnow) => {
+    bodyRestore(state.rig);
+    a.time = Math.min(i * speed / VIDEO_FPS, dur);
+    state.mixer.update(0);
+    ownerHairPose();
+    bodyStretch(state.rig);
+    bodyJiggle(state.rig, speed / VIDEO_FPS);
+    world.update(1 / VIDEO_FPS);
+    blinkTick(vnow);
+    controls.update();
+    renderer.shadowMap.needsUpdate = true;
+    renderFrame();
+  };
   try {
+    // Warm-up, not recorded: the first frames of a clip can freeze the page for seconds (GPU
+    // uploads, shader builds). Rendered here, before the recorder starts, that pause stays
+    // out of the file.
+    status('Vidéo : préparation…', false, { label: 'Arrêter', fn: () => { rec.cancel = true; } });
+    const warm = Math.min(frames, VIDEO_FPS * 2);
+    for (let i = 0; i < warm && !rec.cancel; i++) {
+      pose(i, performance.now());
+      if (i % 10 === 9) await wait(0);
+    }
     mr.start();
-    const t0 = performance.now();
+    let next = performance.now();
     for (let i = 0; i < frames && !rec.cancel; i++) {
-      const vnow = t0 + i * 1000 / VIDEO_FPS;
-      bodyRestore(state.rig);
-      a.time = Math.min(i * speed / VIDEO_FPS, dur);
-      state.mixer.update(0);
-      ownerHairPose();
-      bodyStretch(state.rig);
-      bodyJiggle(state.rig, speed / VIDEO_FPS);
-      world.update(1 / VIDEO_FPS);
-      blinkTick(vnow);
-      controls.update();
-      renderer.shadowMap.needsUpdate = true;
-      renderFrame();
+      pose(i, next);
       g.clearRect(0, 0, out.width, out.height);
       g.drawImage(src, 0, 0, out.width, out.height, 0, 0, out.width, out.height);
       track.requestFrame();
       $('scrub').value = a.time / (dur || 1);
       $('time').textContent = a.time.toFixed(1) + ' s';
       if (i % 5 === 0) status(`Vidéo : image ${i + 1} / ${frames}`, false, { label: 'Arrêter', fn: () => { rec.cancel = true; } });
-      await wait(t0 + (i + 1) * 1000 / VIDEO_FPS - performance.now()); // the last frame lasts one frame too
+      // One frame every 1/30 s. After a slow frame, never catch up with a burst: the stream keeps
+      // only one frame per screen refresh, so the frames of a burst would be lost.
+      next += 1000 / VIDEO_FPS;
+      const now = performance.now();
+      if (now > next) next = now + 1000 / 60; // at least one screen refresh apart
+      await wait(next - now); // the last frame lasts one frame too
     }
     mr.stop();
     await stopped;
@@ -5456,7 +5735,7 @@ function snapshotState() {
     iris: irisStyle.style ? { style: irisStyle.style, pupil: irisStyle.pupil, glints: irisStyle.glints, accent: irisStyle.accentHex } : undefined,
     skin: skinTone.amount.value > 0 ? skinTone.hex : null,
     polish: polish.amount.value > 0 ? polish.hex : null,
-    marks: { on: [...marks.on].sort(), band: marks.band, tat: { ...marks.tat }, ink: marks.ink },
+    marks: { on: [...marks.on].sort(), band: marks.band, tat: { ...marks.tat }, ink: marks.ink, ...(Object.keys(marks.tadj).length ? { tadj: JSON.parse(JSON.stringify(marks.tadj)) } : {}) },
     makeup: makeup.eyes || makeup.lips || makeup.blush ? JSON.parse(JSON.stringify(makeup)) : undefined,
     body: bodyIsDefault() ? undefined : { ...body },
     tee: teeSnapshot(),
@@ -5537,6 +5816,7 @@ async function restoreState(look) {
   marks.on = [...(look.marks?.on || [])];
   marks.band = look.marks?.band || marks.band;
   marks.tat = { ...(look.marks?.tat || {}) };
+  marks.tadj = JSON.parse(JSON.stringify(look.marks?.tadj || {}));
   marks.ink = look.marks?.ink || marks.ink;
   Object.assign(makeup, { eyes: null, lips: null, blush: null, adj: {} }, JSON.parse(JSON.stringify(look.makeup || {})));
   await teeRestore(look.tee);
@@ -5704,6 +5984,7 @@ async function exportCtx() {
     }
     // body sliders: stretched bones push their children (as bodyStretch does each frame)
     for (const s of state.rig?.stretch || []) s.obj.position.addScaledVector(s.a, s.obj.position.dot(s.a) * (s.l - 1));
+    bodyFit(state.rig, false); // and the limbs kept out of a heavier body
     state.root.updateMatrixWorld(true);
   };
   const restore = () => {
@@ -5879,6 +6160,7 @@ function randomMarks(faceBare) {
   ].map((m) => m.id);
   marks.band = pick(BAND_STYLES).id;
   marks.tat = {};
+  marks.tadj = {};
   if (chance(0.35)) {
     const pool = TATTOOS.filter((t) => t.zone !== 'full' && (faceBare || t.zone !== 'face'));
     for (const t of some(pool, 1 + Math.floor(Math.random() * 3))) marks.tat[t.id] = t.side ? pick(t.side === 'LR' ? ['L', 'R', 'LR'] : [t.side, 'LR']) : true;
@@ -6106,6 +6388,9 @@ async function start() {
   // generated hairstyles (tools/gen_hair.py) bring their own painted texture
   if (Array.isArray(combos)) for (const it of combos) if (it.texture_url) manifest.textures[`${it.folder}/${it.texture.toLowerCase()}`] = [it.texture_url, null];
   Object.assign(manifest.textures, clothes.textures || {});
+  // items of the other regional clients (US, TH, EU, KR, TW) missing from JP 987 (tools/build_region_items.py)
+  const regionItems = await json('../data/region_items/variants.json');
+  for (const [k, v] of Object.entries(regionItems.textures || {})) manifest.textures[k] ||= v;
   // hats and hair accessories without the copy of the default hair they carry (tools/hat_split.py):
   // worn over any hairstyle; the hair-slot ones left with no hair are listed with the hats
   const split = await json('../data/hair/hat_split.json');
@@ -6145,6 +6430,7 @@ async function start() {
   for (const c of manifest.characters) {
     if (c.slots.face_acc) c.slots.face_acc = c.slots.face_acc.filter((it) => !OTHER_FACE.test(it.model));
     if (cuts[c.folder]?.length) (c.slots.hair ||= []).push(...cuts[c.folder]);
+    for (const [slot, list] of Object.entries(regionItems.items?.[c.folder] || {})) (c.slots[slot] ||= []).push(...list);
     for (const [slot, list] of Object.entries(clothes.items?.[c.folder] || {})) (c.slots[slot] ||= []).push(...list);
     for (const slot of PROC_SLOTS) c.slots[slot] = procItems(slot);
     for (const [slot, list] of Object.entries(c.slots)) for (const it of list) { it._owner = c.folder; it._slot = slot; }
@@ -6206,7 +6492,7 @@ function applyPerf(name, fromUi = true) {
 // tools/face_frames.py): the face texture shows a canvas, redrawn with the eyes half closed, closed,
 // then open again, every few seconds. The iris mask is redrawn with it, so an eye recolour stays
 // under the lid. Characters without known eyes (Azer, other face textures): no blink.
-const blink = { frames: null, eye: 0, mouth: 0, shownMouth: 0, seq: [], next: 0, t: 0, off: false, cache: new Map(), worker: null, jobs: new Map(), id: 0 };
+const blink = { frames: null, eye: 0, mouth: 0, shownMouth: 0, seq: [], next: 0, t: 0, hold: 0, off: false, cache: new Map(), worker: null, jobs: new Map(), id: 0 };
 // talking mouth (VTuber mode): 0 closed .. 3 wide, kept through the blinks
 function setMouth(mouth) {
   blink.mouth = mouth;
@@ -6214,8 +6500,11 @@ function setMouth(mouth) {
 }
 Object.assign(window.__viewer, { setMouth, blinkShow: (e) => blinkShow(e) });
 // the VTuber mode panel (Ambiance tab): microphone or audio file -> mouth
-import('./vtuber.js?v=4').then((m) => m.initVtuber(window.__viewer)).catch((e) => console.warn('mode VTuber :', e));
-const BLINK = [1, 2, 3, 3, 2, 1, 0]; // frames of one blink, 40 ms each
+import('./vtuber.js?v=5').then((m) => m.initVtuber(window.__viewer)).catch((e) => console.warn('mode VTuber :', e));
+// one blink: [eye frame, ms it stays] (just under whole frames at 60 Hz). The lids drop fast,
+// stay shut a moment and come up slower, easing out: evenly timed down and up, the blink read
+// as mechanical
+const BLINK = [[2, 30], [4, 30], [5, 60], [4, 30], [3, 30], [2, 30], [1, 45], [0, 90]];
 
 function faceFrames(folder, tex) {
   const key = folder + '/' + tex;
@@ -6226,7 +6515,7 @@ function faceFrames(folder, tex) {
       const bytes = await fetch(url(found[0])).then((r) => (r.ok ? r.arrayBuffer() : null));
       if (!bytes) return null;
       if (!blink.worker) {
-        blink.worker = new Worker(new URL('./faces.js?v=8', import.meta.url));
+        blink.worker = new Worker(new URL('./faces.js?v=10', import.meta.url));
         blink.worker.onmessage = (e) => { const j = blink.jobs.get(e.data.id); blink.jobs.delete(e.data.id); j?.(e.data); };
       }
       const id = ++blink.id;
@@ -6263,7 +6552,7 @@ async function blinkLoad(folder) {
   updateIrisArt(); // the game iris colour, measured on the face without lids
 }
 
-// draws the eyes at a closure (0 open .. 3 closed) and the mouth at an opening (0 closed .. 3 wide,
+// draws the eyes at a closure (0 open .. 5 closed) and the mouth at an opening (0 closed .. 3 wide,
 // set by the VTuber mode, vtuber.js) and points the face materials at the canvas
 function blinkShow(eye, mouth = blink.mouth) {
   const f = blink.frames;
@@ -6350,19 +6639,20 @@ function cleanIrisMask(orig, n, blur, eyes) {
     const x0 = xs[0] - 0.5, x1 = xs[xs.length - 1] + 0.5, pts = [];
     for (let x = x0; x <= x1; x += 1) pts.push([x, ft(x)]);
     for (let x = x1; x >= x0; x -= 1) pts.push([x, Math.max(ft(x), fb(x))]);
+    // softened by about a game texel, like the face around it (a razor edge read as a sticker),
+    // but by no more than a fifth of the opening's height: Max's slit, two texels high, blurred
+    // whole, never reached full and his iris showed at half strength
+    let hs = 0;
+    for (let k = 0; k < xs.length; k++) hs += Math.max(0, fb(xs[k]) - ft(xs[k]));
+    og.filter = `blur(${Math.min(2 * blur, hs / xs.length / 5)}px)`;
     og.beginPath();
     pts.forEach(([x, y], k) => (k ? og.lineTo(x, y) : og.moveTo(x, y)));
     og.closePath();
     og.fill();
   }
+  og.filter = 'none';
   if (!eyes?.length) og.drawImage(c, 0, 0); // no eyes known: keep the game opening
-  // softened by about a game texel, like the face around it: a razor edge read as a sticker
-  const ob = document.createElement('canvas');
-  ob.width = ob.height = n;
-  const obg = ob.getContext('2d', { willReadFrequently: true });
-  obg.filter = `blur(${2 * blur}px)`;
-  obg.drawImage(o, 0, 0);
-  const od = obg.getImageData(0, 0, n, n).data;
+  const od = og.getImageData(0, 0, n, n).data;
   for (let i = 0; i < n * n; i++) d[i * 4 + 2] = od[i * 4 + (eyes?.length ? 0 : 2)];
   g.putImageData(img, 0, 0);
   return c;
@@ -6391,12 +6681,14 @@ function polyFit(xs, ys, deg) {
 function blinkTick(now) {
   if (!blink.frames || blink.off) return;
   if (!blink.seq.length && now > blink.next) {
-    blink.seq = Math.random() < 0.15 ? [...BLINK, 0, ...BLINK] : [...BLINK]; // now and then a double blink
+    blink.seq = Math.random() < 0.15 ? [...BLINK, ...BLINK] : [...BLINK]; // now and then a double blink
     blink.next = now + 2000 + Math.random() * 4000;
   }
-  if (blink.seq.length && now - blink.t >= 40) {
+  if (blink.seq.length && now - blink.t >= blink.hold) {
+    const [eye, ms] = blink.seq.shift();
     blink.t = now;
-    blinkShow(blink.seq.shift());
+    blink.hold = ms;
+    blinkShow(Math.min(eye, blink.frames.eyes.length));
   }
 }
 

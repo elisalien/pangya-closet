@@ -44,8 +44,38 @@ def extract_with_7z(zip_path, work):
     return [os.path.join(work, f) for f in os.listdir(work) if f.lower().endswith(".pak")]
 
 
+def unpack_paks(src, work, name):
+    """Copy the projectg*.pak files of a client zip (or a folder of paks) into work."""
+    if os.path.isdir(src):
+        paks = []
+        for f in os.listdir(src):
+            if f.lower().startswith("projectg") and f.lower().endswith(".pak"):
+                paks.append(os.path.join(work, f))
+                shutil.copyfile(os.path.join(src, f), paks[-1])
+        return paks
+    with zipfile.ZipFile(src) as z:
+        members = [m for m in z.infolist()
+                   if os.path.basename(m.filename.replace("\\", "/")).lower().startswith("projectg")
+                   and m.filename.lower().endswith(".pak")]
+        if not members:
+            sys.exit("%s: no projectg*.pak in zip" % name)
+        paks = []
+        try:
+            for m in members:
+                dst = os.path.join(work, os.path.basename(m.filename.replace("\\", "/")))
+                with z.open(m) as zsrc, open(dst, "wb") as o:
+                    shutil.copyfileobj(zsrc, o, 1 << 20)
+                paks.append(dst)
+        except NotImplementedError:
+            # deflate64 and other methods Python cannot read: fall back to 7-Zip
+            paks = extract_with_7z(src, work)
+    return paks
+
+
 def clean_names(names):
-    good = [n for n in names if n and all(c.isprintable() for c in n) and n.isascii()]
+    # Names are decoded as EUC-KR, so Korean folder names are fine; a wrong key
+    # gives control characters or U+FFFD instead.
+    good = [n for n in names if n and "\ufffd" not in n and all(c.isprintable() for c in n)]
     return len(good) / max(len(names), 1)
 
 
@@ -90,22 +120,7 @@ def main():
     out = os.path.join(REGIONS, name)
     work = tempfile.mkdtemp(prefix="pak_", dir=args.work)
     try:
-        with zipfile.ZipFile(args.zip) as z:
-            members = [m for m in z.infolist()
-                       if os.path.basename(m.filename.replace("\\", "/")).lower().startswith("projectg")
-                       and m.filename.lower().endswith(".pak")]
-            if not members:
-                sys.exit("%s: no projectg*.pak in zip" % name)
-            paks = []
-            try:
-                for m in members:
-                    dst = os.path.join(work, os.path.basename(m.filename.replace("\\", "/")))
-                    with z.open(m) as src, open(dst, "wb") as o:
-                        shutil.copyfileobj(src, o, 1 << 20)
-                    paks.append(dst)
-            except NotImplementedError:
-                # deflate64 and other methods Python cannot read: fall back to 7-Zip
-                paks = extract_with_7z(args.zip, work)
+        paks = unpack_paks(args.zip, work, name)
         paks.sort(key=lambda p: os.path.basename(p).lower())
 
         index, bad = {}, []

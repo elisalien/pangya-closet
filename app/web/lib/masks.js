@@ -3,21 +3,42 @@
 (function (PG) {
   'use strict';
 
+  // Iris outlines in UV space, the same as tools/eye_masks.py (EYES). One entry = mirrored UVs.
+  // [u, v, r]: a circle; [u, v, r, 'solid'] / [u, v, r, 'sat']: see eye_masks.py;
+  // [u, v, rx, ry, 'ellipse']: the measured iris outline, everything inside but the white is iris.
   const EYES = {
-    male: [[0.14, 0.24, 0.05]],
-    female: [[0.14, 0.24, 0.05]],
-    a_azer: [[0.20, 0.315, 0.025]],
-    c_cesillia: [[0.38, 0.50, 0.05]],
-    d_max: [[0.25, 0.32, 0.035]],
-    e_kooh: [[0.35, 0.42, 0.055], [0.66, 0.42, 0.055]],
-    g_arin: [[0.33, 0.30, 0.05], [0.65, 0.30, 0.05]],
-    h_kaz: [[0.35, 0.43, 0.04], [0.63, 0.43, 0.04]],
-    i_lucia: [[0.29, 0.36, 0.05], [0.66, 0.36, 0.05]],
-    j_nell: [[0.35, 0.31, 0.05], [0.66, 0.31, 0.05]],
+    male: [[0.145, 0.238, 0.05, 0.05, 'ellipse']],
+    female: [[0.15, 0.246, 0.058, 0.055, 'ellipse']],
+    a_azer: [], // eyes drawn closed: nothing to recolor
+    c_cesillia: [[0.372, 0.508, 0.056, 0.064, 'ellipse']],
+    d_max: [[0.257, 0.333, 0.026, 0.017, 'ellipse']],
+    e_kooh: [[0.348, 0.411, 0.063, 0.063, 'ellipse'], [0.662, 0.413, 0.063, 0.064, 'ellipse']],
+    g_arin: [[0.362, 0.312, 0.048, 0.06, 'ellipse'], [0.652, 0.312, 0.048, 0.06, 'ellipse']],
+    h_kaz: [[0.355, 0.43, 0.043, 0.034, 'ellipse'], [0.64, 0.43, 0.043, 0.034, 'ellipse']],
+    i_lucia: [[0.318, 0.368, 0.05, 0.053, 'ellipse'], [0.672, 0.368, 0.05, 0.053, 'ellipse']],
+    j_nell: [[0.35, 0.305, 0.05, 0.05, 'ellipse'], [0.655, 0.303, 0.05, 0.05, 'ellipse']],
     k_spika: [[0.30, 0.35, 0.068, 'solid'], [0.695, 0.35, 0.068, 'solid'], [0.295, 0.355, 0.105, 'sat'], [0.70, 0.355, 0.105, 'sat']],
-    mm_nuri: [[0.31, 0.43, 0.065], [0.70, 0.43, 0.065]],
-    ff_hana: [[0.34, 0.33, 0.065], [0.72, 0.33, 0.065]],
-    cc_cesillia: [[0.28, 0.34, 0.048], [0.67, 0.34, 0.048]],
+    mm_nuri: [[0.305, 0.447, 0.063, 0.077, 'ellipse'], [0.688, 0.447, 0.063, 0.077, 'ellipse']],
+    ff_hana: [[0.318, 0.337, 0.063, 0.072, 'ellipse'], [0.686, 0.337, 0.063, 0.072, 'ellipse']],
+    cc_cesillia: [[0.315, 0.352, 0.064, 0.056, 'ellipse'], [0.682, 0.352, 0.064, 0.056, 'ellipse']],
+  };
+  // Iris ellipses of the drawn iris styles (u, v, rx, ry), the same as viewer/irises.js (EYES):
+  // they bound the eye opening of the blue channel (tools/iris_fill.py).
+  const STYLE_EYES = {
+    male: [[0.143, 0.238, 0.05, 0.05]],
+    a_azer: [[0.21, 0.315, 0.0625, 0.014]],
+    female: [[0.143, 0.244, 0.06, 0.054]],
+    c_cesillia: [[0.372, 0.508, 0.056, 0.064]],
+    d_max: [[0.262, 0.341, 0.027, 0.024]],
+    e_kooh: [[0.344, 0.411, 0.063, 0.063], [0.662, 0.413, 0.063, 0.064]],
+    g_arin: [[0.362, 0.312, 0.048, 0.06], [0.648, 0.312, 0.048, 0.06]],
+    h_kaz: [[0.349, 0.43, 0.043, 0.034], [0.637, 0.43, 0.043, 0.034]],
+    i_lucia: [[0.313, 0.368, 0.05, 0.053], [0.668, 0.368, 0.05, 0.053]],
+    j_nell: [[0.35, 0.305, 0.05, 0.05], [0.655, 0.303, 0.05, 0.05]],
+    k_spika: [[0.318, 0.35, 0.068, 0.068], [0.679, 0.35, 0.068, 0.068]],
+    mm_nuri: [[0.305, 0.447, 0.063, 0.077], [0.688, 0.447, 0.063, 0.077]],
+    ff_hana: [[0.318, 0.337, 0.063, 0.072], [0.686, 0.337, 0.063, 0.072]],
+    cc_cesillia: [[0.315, 0.352, 0.064, 0.056], [0.682, 0.352, 0.064, 0.056]],
   };
 
   const clip01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -92,7 +113,47 @@
     return out;
   }
 
-  function irisMask(img, circles) {
+  // RGBA mask (Uint8ClampedArray), as tools/eye_masks.py + tools/iris_fill.py write it:
+  // red = iris, green = mean luminance of the iris (the recolour's reference brightness),
+  // blue = the eye opening around each style ellipse (iris + white + highlights, holes closed).
+  function irisMask(img, circles, ellipses) {
+    const { w, h } = img, n = w * h;
+    const r = irisRed(img, circles);
+    let num = 0, den = 0;
+    for (let i = 0; i < n; i++) {
+      const l = img.data[i * 4] * 0.299 + img.data[i * 4 + 1] * 0.587 + img.data[i * 4 + 2] * 0.114;
+      num += l / 255 * r[i] / 255; den += r[i] / 255;
+    }
+    const g = Math.round(num / Math.max(den, 1e-3) * 255);
+    const b = ellipses && ellipses.length ? eyeOpening(img, r, ellipses) : new Uint8Array(n);
+    const out = new Uint8ClampedArray(n * 4);
+    for (let i = 0; i < n; i++) { out[i * 4] = r[i]; out[i * 4 + 1] = g; out[i * 4 + 2] = b[i]; out[i * 4 + 3] = 255; }
+    return out;
+  }
+
+  // blue channel (tools/iris_fill.py): the iris mask, the white of the eye and the game
+  // highlights near each iris ellipse, holes closed, soft edge
+  function eyeOpening(img, r, ellipses) {
+    const { w, h } = img, n = w * h;
+    const m = new Uint8Array(n);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      let zone = 0;
+      for (const [u, v, rx, ry] of ellipses) {
+        if (Math.hypot(((x + 0.5) / w - u) / (rx * 2.4), ((y + 0.5) / h - v) / (ry * 1.6)) < 1) { zone = 1; break; }
+      }
+      if (!zone) continue;
+      const R = img.data[i * 4], G = img.data[i * 4 + 1], B = img.data[i * 4 + 2];
+      const mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+      const lum = (R + G + B) / 3, sat = (mx - mn) / Math.max(mx, 1);
+      const white = clip01((lum - 140) / 40) * clip01((0.22 - sat) / 0.1);
+      m[i] = Math.floor(Math.max(r[i] / 255, white) * 255);
+    }
+    const k = Math.max(3, Math.round(7 * w / 256) | 1);
+    return blur(rank(rank(m, w, h, k, 'max'), w, h, k, 'min'), w, h, 0.8 * w / 256);
+  }
+
+  function irisRed(img, circles) {
     const { w, h } = img;
     const c = channels(img), n = c.n;
     const skin = [median(c.R), median(c.G), median(c.B)];
@@ -101,9 +162,15 @@
     const skinSat = (Math.max(...skin) - Math.min(...skin)) / Math.max(Math.max(...skin), 1);
     const circle = new Float32Array(n), solid = new Float32Array(n), satm = new Float32Array(n), satc = new Float32Array(n);
     let anySat = false;
-    for (const [u, v, r, flag] of circles) {
+    for (const e of circles) {
+      const [u, v, r] = e, flag = e[e.length - 1];
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         const i = y * w + x;
+        if (flag === 'ellipse') {
+          const de = Math.hypot(((x + 0.5) / w - u) / r, ((y + 0.5) / h - v) / e[3]);
+          solid[i] = Math.max(solid[i], clip01((1.08 - de) / 0.12));
+          continue;
+        }
         const d = Math.sqrt(((x + 0.5) / w - u) ** 2 + ((y + 0.5) / h - v) ** 2) / r;
         if (flag === 'sat') {
           satc[i] = Math.max(satc[i], clip01((0.95 - d) / 0.12));
@@ -340,5 +407,5 @@
     return { w, h, data };
   }
 
-  PG.EYES = EYES; PG.irisMask = irisMask; PG.nailMask = nailMask; PG.fingertips = fingertips; PG.decodeTga = decodeTga;
+  PG.EYES = EYES; PG.STYLE_EYES = STYLE_EYES; PG.irisMask = irisMask; PG.nailMask = nailMask; PG.fingertips = fingertips; PG.decodeTga = decodeTga;
 })(globalThis.PG = globalThis.PG || {});

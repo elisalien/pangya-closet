@@ -9,21 +9,73 @@
   var BASE = 'https://github.com/elisalien/pangya-closet/releases/download/v1.2.0/';
   var RELEASE = {
     version: '1.2.0',
+    // tailles en Mo ; les textes (configuration requise, question du lien secondaire) sont dans i18n.js, DL
     win: {
       name: 'Windows',
-      main: { file: 'Pangya-Closet-Setup-1.2.0.exe', size: '176 Mo', req: 'Windows 10 et 11' },
-      alt: { text: 'PC avec processeur ARM ?', file: 'Pangya-Closet-arm64-Setup-1.2.0.exe', size: '170 Mo' }
+      main: { file: 'Pangya-Closet-Setup-1.2.0.exe', size: 176 },
+      alt: { file: 'Pangya-Closet-arm64-Setup-1.2.0.exe', size: 170 }
     },
     mac: {
       name: 'Mac',
-      main: { file: 'Pangya-Closet-1.2.0-mac-arm64.dmg', size: '211 Mo', req: 'puce Apple (M1 et plus), macOS 12 ou plus' },
-      alt: { text: 'Mac avec processeur Intel ?', file: 'Pangya-Closet-1.2.0-mac-x64.dmg', size: '218 Mo' }
+      main: { file: 'Pangya-Closet-1.2.0-mac-arm64.dmg', size: 211 },
+      alt: { file: 'Pangya-Closet-1.2.0-mac-x64.dmg', size: 218 }
     },
     linux: {
       name: 'Linux',
-      main: { file: 'Pangya-Closet-1.2.0-linux-x86_64.AppImage', size: '216 Mo', req: 'AppImage 64 bits' }
+      main: { file: 'Pangya-Closet-1.2.0-linux-x86_64.AppImage', size: 216 }
     }
   };
+
+  // ---------- Langue (FR / EN) ----------
+  // Le français est dans la page ; l'anglais vient de i18n.js. Le choix est gardé pour la prochaine visite.
+  var I18N = window.I18N || { en: {}, DL: {} };
+  var lang = 'fr';
+  var nodes = document.querySelectorAll('[data-i18n]');
+  var attrNodes = document.querySelectorAll('[data-i18n-attr]');
+  var FR = {};
+  nodes.forEach(function (el) { FR[el.dataset.i18n] = el.innerHTML; });
+  attrNodes.forEach(function (el) {
+    el.dataset.i18nAttr.split(';').forEach(function (pair) {
+      var p = pair.split(':');
+      FR[p[1]] = el.getAttribute(p[0]);
+    });
+  });
+  function t(key) { return lang === 'en' && I18N.en[key] != null ? I18N.en[key] : FR[key]; }
+  function D(key) { return (I18N.DL[lang] || I18N.DL.fr || {})[key] || ''; }
+
+  function pickLang() {
+    var q = /[?&]lang=(fr|en)\b/.exec(location.search);
+    if (q) return q[1];
+    try { var saved = localStorage.getItem('lang'); if (saved === 'fr' || saved === 'en') return saved; } catch (e) {}
+    var list = navigator.languages || [navigator.language || 'fr'];
+    return /^fr/i.test(list[0] || 'fr') ? 'fr' : 'en';
+  }
+
+  var langBox = document.querySelector('.lang');
+  var currentOs = 'win';
+  function setLang(l, save) {
+    lang = l === 'en' ? 'en' : 'fr';
+    document.documentElement.lang = lang;
+    nodes.forEach(function (el) { el.innerHTML = t(el.dataset.i18n); });
+    attrNodes.forEach(function (el) {
+      el.dataset.i18nAttr.split(';').forEach(function (pair) {
+        var p = pair.split(':');
+        el.setAttribute(p[0], t(p[1]));
+      });
+    });
+    if (langBox) langBox.querySelectorAll('[data-lang]').forEach(function (b) {
+      b.setAttribute('aria-pressed', b.dataset.lang === lang ? 'true' : 'false');
+    });
+    if (dls.length) showOs(currentOs);
+    if (save) { try { localStorage.setItem('lang', lang); } catch (e) {} }
+  }
+  if (langBox) {
+    langBox.hidden = false;
+    langBox.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-lang]');
+      if (b) setLang(b.dataset.lang, true);
+    });
+  }
 
   function guessOs() {
     var p = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '') + ' ' + navigator.userAgent;
@@ -35,23 +87,24 @@
 
   var dls = document.querySelectorAll('[data-dl]');
   function showOs(os) {
+    currentOs = os;
     var r = RELEASE[os];
     dls.forEach(function (dl) {
       var btn = dl.querySelector('[data-dl-btn]');
       btn.href = BASE + r.main.file;
-      dl.querySelector('[data-dl-label]').textContent = 'Télécharger pour ' + r.name;
-      dl.querySelector('[data-dl-meta]').textContent = 'Version ' + RELEASE.version + ' · ' + r.main.size + ' · ' + r.main.req;
+      dl.querySelector('[data-dl-label]').textContent = D('get') + r.name;
+      dl.querySelector('[data-dl-meta]').textContent = 'Version ' + RELEASE.version + ' · ' + r.main.size + ' ' + D('mb') + ' · ' + D(os);
       dl.querySelectorAll('[data-os]').forEach(function (b) {
         b.setAttribute('aria-pressed', b.dataset.os === os ? 'true' : 'false');
       });
       var alt = dl.querySelector('[data-dl-alt]');
       alt.textContent = '';
       if (r.alt) {
-        alt.append(r.alt.text + ' ');
+        alt.append(D(os + 'Alt') + ' ');
         var a = document.createElement('a');
         a.href = BASE + r.alt.file;
         a.setAttribute('download', '');
-        a.textContent = 'Télécharger cette version (' + r.alt.size + ')';
+        a.textContent = D('alt') + ' (' + r.alt.size + ' ' + D('mb') + ')';
         alt.append(a);
       }
     });
@@ -64,7 +117,8 @@
       if (b) showOs(b.dataset.os);
     });
   });
-  if (dls.length) showOs(guessOs());
+  currentOs = guessOs();
+  setLang(pickLang(), false);
 
   // Apparition au scroll
   var items = document.querySelectorAll('.reveal');
@@ -82,10 +136,23 @@
     items.forEach(function (el) { el.classList.add('is-in'); });
   }
 
+  // Vidéos à fond transparent : WebM VP9 avec couche alpha. Safari ne gère pas cette
+  // transparence (il afficherait un fond noir) : il garde l'image d'attente PNG.
+  var ua = navigator.userAgent;
+  var safari = /Safari\//.test(ua) && !/Chrome\/|Chromium\/|Edg\/|Android/.test(ua) || /iPhone|iPad|iPod/.test(ua);
+  var probe = document.createElement('video');
+  var alphaOK = !safari && !!probe.canPlayType('video/webm; codecs="vp9"');
+  function canPlay(url) { return !!url && (!/\.webm(\?|$)/.test(url) || alphaOK); }
+  function play(v) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
+
   // Looks animés : la vidéo se charge et joue en boucle seulement quand elle est à l'écran.
   // Si le système demande moins d'animations, on garde l'image d'attente.
-  function play(v) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
-  var videos = document.querySelectorAll('.card video');
+  var videos = [];
+  document.querySelectorAll('.card video').forEach(function (v) {
+    var url = v.getAttribute('data-src');
+    if (url && canPlay(url) && !calm) v.src = url;
+    if (v.getAttribute('src')) videos.push(v);
+  });
   if (!calm) {
     if (hasIO) {
       var vio = new IntersectionObserver(function (entries) {
@@ -99,6 +166,21 @@
     }
   }
 
+  // Perso de l'en-tête : la vidéo transparente passe par-dessus l'image fixe dès qu'elle joue.
+  var heroVid = document.querySelector('.hero__vid');
+  if (heroVid && !calm && canPlay(heroVid.getAttribute('data-src'))) {
+    var art = heroVid.parentNode;
+    heroVid.addEventListener('playing', function () { art.classList.add('is-playing'); }, { once: true });
+    heroVid.src = heroVid.getAttribute('data-src');
+    if (hasIO) {
+      new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) { if (e.isIntersecting) play(heroVid); else heroVid.pause(); });
+      }).observe(heroVid);
+    } else {
+      play(heroVid);
+    }
+  }
+
   // Vue en grand
   var box = document.querySelector('.lightbox');
   if (!box || typeof box.showModal !== 'function') return;
@@ -109,11 +191,13 @@
     card.addEventListener('click', function () {
       var small = card.querySelector('video');
       big.poster = small.poster;
-      big.src = card.dataset.video || small.currentSrc || small.src;
+      var url = card.dataset.video || small.currentSrc || small.src;
+      if (canPlay(url)) big.src = url; // sinon (Safari et vidéo transparente) : l'image en grand
+      else big.removeAttribute('src');
       big.setAttribute('aria-label', small.getAttribute('aria-label') || '');
       lastCard = card;
       box.showModal();
-      if (calm) big.controls = true; else play(big);
+      if (!big.getAttribute('src')) big.controls = false; else if (calm) big.controls = true; else play(big);
     });
   });
 

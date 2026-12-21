@@ -9,7 +9,8 @@
     "start": "node build-web.js && electron .",
     "dist": "node build-web.js && electron-builder --win nsis --x64 --publish never && electron-builder --win nsis --arm64 --publish never -c.nsis.artifactName=Pangya-Closet-arm64-Setup-${version}.${ext}",
     "dist:mac": "node build-web.js && electron-builder --mac dmg --arm64 --x64 --publish never",
-    "dist:linux": "node build-web.js && electron-builder --linux AppImage --x64 --publish never"
+    "dist:linux": "node build-web.js && electron-builder --linux AppImage --x64 --publish never",
+    "build:spout": "node native/spout/build.js"
   },
   "devDependencies": {
     "electron": "^45.8.2",
@@ -28,7 +29,10 @@
     ],
     "win": {
       "target": "nsis",
-      "icon": "web/viewer/app.ico"
+      "icon": "web/viewer/app.ico",
+      "files": [
+        "native/spout/bin/*.node"
+      ]
     },
     "nsis": {
       "oneClick": false,
@@ -81,9 +85,15 @@
       "category": "Graphics",
       "synopsis": "Habille les personnages de PangYa",
       "artifactName": "Pangya-Closet-${version}-linux-x86_64.${ext}"
-    }
+    },
+    "asarUnpack": [
+      "native/spout/bin/*.node"
+    ]
   },
   "allowScripts": {
     "electron-winstaller@5.4.0": true
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
   }
 }

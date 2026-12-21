@@ -1,6 +1,6 @@
 // Makes sure the service worker serves the imported data before the viewer starts.
 // No imported client -> back to the import page.
-const MAIN = './main.js?v=168';
+const MAIN = './main.js?v=179';
 
 async function boot() {
   if (!('serviceWorker' in navigator)) throw new Error('service workers indisponibles');

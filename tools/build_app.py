@@ -26,7 +26,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "app", "web")
 SKIP = {"manifest.json", "icon-source.png", "index.html"}
-EXTRA = ("hair", "clothes")
+EXTRA = ("hair", "clothes", "region_items")
 # sources of the generated hairstyles and previews: not used by the viewer
 EXTRA_SKIP = re.compile(r"(^|/)(_raw/|_apercu\.png$)")
 

@@ -119,6 +119,122 @@ function measureGirth(rig, meshes, H) {
     if (r == null && /Spine|Pelvis/.test(name)) r = torsoAvg;
     rig.girth.set(name, Math.min(2.2, Math.max(0.45, r ?? 1)));
   }
+  measureOuter(rig, meshes, H);
+}
+
+// How far the skin reaches around each capsule of the pose fit (rig.outer, see bodyFit): the
+// torso in four pieces (hips: from between the thighs to the spine; then each spine bone to the
+// next) and each limb bone to its child. In each of FIT_NB directions around the capsule (in the
+// frame of its bone, rig.basis) and FIT_NR slices along it, the largest distance of a vertex to the axis, in bind space
+// itself (the space of the meshes and of rig.B). A torso is wider than deep: the arm hanging at
+// its side is farther from the spine than a hand on the stomach.
+const FIT_NB = 24, FIT_NR = 4;
+const TORSO_CAPS = ['Bip01_Pelvis', 'Bip01_Spine', 'Bip01_Spine1', 'Bip01_Spine2'];
+function fitBasis(a) {
+  const e = Math.abs(a.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+  const u = e.addScaledVector(a, -a.dot(e)).normalize();
+  return { u, w: new THREE.Vector3().crossVectors(a, u) };
+}
+// the capsules of a skeleton: name -> [start, end] (positions by bone name: at(name))
+function fitCapsules(at) {
+  const caps = new Map(), lt = at('Bip01_L_Thigh'), rt = at('Bip01_R_Thigh');
+  const add = (k, a, b) => { if (a && b) caps.set(k, [a, b]); };
+  add('Bip01_Pelvis', lt && rt ? lt.clone().add(rt).multiplyScalar(0.5) : at('Bip01_Pelvis'), at('Bip01_Spine'));
+  add('Bip01_Spine', at('Bip01_Spine'), at('Bip01_Spine1'));
+  add('Bip01_Spine1', at('Bip01_Spine1'), at('Bip01_Spine2'));
+  add('Bip01_Spine2', at('Bip01_Spine2'), at('Bip01_Neck'));
+  for (const S of ['L', 'R']) {
+    add(`Bip01_${S}_UpperArm`, at(`Bip01_${S}_UpperArm`), at(`Bip01_${S}_Forearm`));
+    add(`Bip01_${S}_Forearm`, at(`Bip01_${S}_Forearm`), at(`Bip01_${S}_Hand`));
+    add(`Bip01_${S}_Thigh`, at(`Bip01_${S}_Thigh`), at(`Bip01_${S}_Calf`));
+    add(`Bip01_${S}_Calf`, at(`Bip01_${S}_Calf`), at(`Bip01_${S}_Foot`));
+  }
+  return caps;
+}
+function measureOuter(rig, meshes, H) {
+  const at = (n) => (rig.B.has(n) ? new THREE.Vector3().setFromMatrixPosition(rig.B.get(n)) : null);
+  const caps = fitCapsules(at), samples = new Map(), x = new THREE.Vector3(), d = new THREE.Vector3(), l = new THREE.Vector3();
+  rig.basis = new Map();
+  for (const k of caps.keys()) { rig.basis.set(k, fitBasis(rig.axis.get(k))); samples.set(k, []); }
+  // a point on capsule k: its distance to the axis and its direction (index of the sector)
+  let tl = 0; // where along the capsule the last point was (0 … 1)
+  const put = (k, p, t0, t1) => {
+    const [a, b] = caps.get(k);
+    d.subVectors(b, a);
+    const L2 = d.lengthSq();
+    if (L2 < 1e-12) return Infinity;
+    const t = tl = x.subVectors(p, a).dot(d) / L2;
+    if (t < t0 || t > t1) return Infinity;
+    x.addScaledVector(d, -t);
+    return x.length();
+  };
+  for (const m of meshes) {
+    if (!m.isSkinnedMesh) continue;
+    const g = m.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+    if (!si || !sw) continue;
+    const P = m.userData.bustGeo?.pos0 || g.attributes.position.array, p = new THREE.Vector3();
+    const keys = m.skeleton.bones.map((b) => keyOf(b));
+    for (let i = 0; i < g.attributes.position.count; i++) {
+      let best = 0, bi = -1;
+      for (let c = 0; c < 4; c++) { const w = sw.getComponent(i, c); if (w > best) { best = w; bi = si.getComponent(i, c); } }
+      const key = keys[bi];
+      if (!key || best < 0.4) continue;
+      p.set(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
+      // the torso: the nearest of its pieces; a limb: its own bone, not its ends
+      let k = null, r = Infinity;
+      if (TORSO_CAPS.includes(key)) {
+        for (const c of TORSO_CAPS) if (caps.has(c)) { const q = put(c, p, 0, 1); if (q < r) { r = q; k = c; } }
+      } else if (caps.has(key)) { r = put(key, p, 0.08, 0.92); k = key; }
+      if (!k || !(r < Infinity)) continue;
+      put(k, p, -Infinity, Infinity); // x: the vertex from the axis, in bind space
+      const bs = rig.basis.get(k);
+      l.copy(x).transformDirection(rig.Binv.get(k));
+      samples.get(k).push(r, Math.atan2(l.dot(bs.w), l.dot(bs.u)), tl);
+    }
+  }
+  rig.outer = new Map();
+  const sector = (a) => Math.floor(((a / (2 * Math.PI) + 1) % 1) * FIT_NB) % FIT_NB;
+  // one slice: its sectors, the empty ones from the two nearest (a few vertices go round a
+  // low-poly limb), smoothed a little; null if it has too few vertices
+  const slice = (pts) => {
+    const r = new Float32Array(FIT_NB), has = new Uint8Array(FIT_NB);
+    for (const [q, a] of pts) { const j = sector(a); if (q > r[j]) r[j] = q; has[j] = 1; }
+    if (has.reduce((a, b) => a + b) < 3) return null;
+    const f = r.slice();
+    for (let i = 0; i < FIT_NB; i++) {
+      if (has[i]) continue;
+      let lo = i, hi = i, dl = 0, dh = 0;
+      do { lo = (lo + FIT_NB - 1) % FIT_NB; dl++; } while (!has[lo]);
+      do { hi = (hi + 1) % FIT_NB; dh++; } while (!has[hi]);
+      f[i] = (r[lo] * dh + r[hi] * dl) / (dl + dh);
+    }
+    for (let i = 0; i < FIT_NB; i++) r[i] = (f[(i + FIT_NB - 1) % FIT_NB] + 2 * f[i] + f[(i + 1) % FIT_NB]) / 4;
+    return r;
+  };
+  // the slices of a capsule (FIT_NR × FIT_NB); a slice with too few vertices takes the nearest one
+  const ring = (k) => {
+    const s = samples.get(k);
+    if (!s || s.length < 12) return null;
+    const rows = Array.from({ length: FIT_NR }, () => []);
+    for (let i = 0; i < s.length; i += 3) rows[Math.min(FIT_NR - 1, Math.max(0, Math.floor(s[i + 2] * FIT_NR)))].push([s[i], s[i + 1]]);
+    const got = rows.map(slice);
+    if (!got.some(Boolean)) return null;
+    const r = new Float32Array(FIT_NR * FIT_NB);
+    for (let j = 0; j < FIT_NR; j++) {
+      let n = -1;
+      for (let e = 0; e < FIT_NR && n < 0; e++) n = got[j - e] ? j - e : got[j + e] ? j + e : -1;
+      r.set(got[n], j * FIT_NB);
+    }
+    return r;
+  };
+  for (const k of caps.keys()) {
+    let o = ring(k);
+    if (!o && k.includes('_R_')) o = ring(k.replace('_R_', '_L_'));
+    if (!o && k.includes('_L_')) o = ring(k.replace('_L_', '_R_'));
+    // none of its own: the typical girth of the bone, a little wider for the outside
+    const gk = girthKey(k);
+    rig.outer.set(k, o ?? new Float32Array(FIT_NR * FIT_NB).fill(1.2 * (GIRTH[gk] || 0.05) * H * (rig.girth.get(k) || 1)));
+  }
 }
 
 // ---------- bust ----------
@@ -726,7 +842,7 @@ function keyOf(b) {
 // rig: from makeRig; bones: name -> bone of the character; root: the character root
 export function applyBody(rig, pieces, bones, root) {
   if (!rig) return;
-  const Dw = new Map(), lengths = new Map();
+  const Dw = new Map(), lengths = new Map(), grow = new Map();
   // D of each deformed bone, in its own frame: things hung on a bone (bracelets) follow it
   rig.D = new Map();
   for (const [name, k] of Object.entries(RIG)) {
@@ -737,6 +853,7 @@ export function applyBody(rig, pieces, bones, root) {
     const gr = rig.girth.get(name) ?? 1;
     const r = 1 + (k.w || 0) * (body.weight > 0 ? body.weight * Math.min(1.8, 1 / gr)
       : body.weight * 0.55 * Math.min(1.5, Math.max(0.7, gr)));
+    if (r > 1 && rig.outer?.has(name)) grow.set(name, r - 1);
     if (l === 1 && r === 1) continue;
     // D = r I + (l - r) a aT, in the bone's frame
     const a = rig.axis.get(name), t = l - r;
@@ -768,6 +885,7 @@ export function applyBody(rig, pieces, bones, root) {
   }
   // stretched bones push their children along their axis (see bodyStretch)
   bodyRestore(rig);
+  rig.fit = fitSetup(rig, bones, grow);
   rig.stretch = [];
   for (const [name, l] of lengths) {
     const bone = bones.get(name);
@@ -784,6 +902,14 @@ export function applyBody(rig, pieces, bones, root) {
 // Restore only puts back what stretch wrote and nobody changed since (a still pose is not
 // animated, so it would otherwise stretch again every frame).
 export function bodyRestore(rig) {
+  const f = rig?.fit;
+  if (f) {
+    for (let i = f.saved.length - 1; i >= 0; i--) {
+      const s = f.saved[i];
+      if (s.obj.quaternion.equals(s.after)) s.obj.quaternion.copy(s.before);
+    }
+    f.saved.length = 0;
+  }
   for (const s of rig?.stretch || []) if (s.after && s.obj.position.equals(s.after)) s.obj.position.copy(s.before);
 }
 export function bodyStretch(rig) {
@@ -793,6 +919,202 @@ export function bodyStretch(rig) {
     p.addScaledVector(s.a, p.dot(s.a) * (s.l - 1));
     (s.after ||= new THREE.Vector3()).copy(p);
   }
+  bodyFit(rig);
+}
+
+// ---------- pose fit (build) ----------
+// The animations were made for the character's own build: a heavier one gets thicker arms, torso
+// and legs (applyBody), and an arm that hung along the body, a hand on the hip or two thighs
+// side by side now cross each other's skin. After the animation (and the stretch), each limb is
+// turned a little away from what it now runs into, at its own joint:
+//  - the upper arm away from the torso, the forearm (with the hand) away from the torso and the legs;
+//  - the two thighs apart, then the two calves.
+// Every bone is a capsule: its axis (bone to child) and the reach of its skin around it, by
+// direction and along it (rig.outer, measured on the character). The build makes it wider by
+// G (a fraction of that reach). Where two capsules touched or crossed in the animation, they are
+// pushed apart by all that the build added on the two facing sides; with a gap, by what the gap
+// does not already take; nothing moves where the limb was clear, nor for a thinner build.
+const FIT_MAX = 0.4; // largest turn of one bone, radians
+const FIT_BONES = ['Pelvis', 'Spine', 'Spine1', 'Spine2', 'Neck',
+  ...['L', 'R'].flatMap((S) => ['Clavicle', 'UpperArm', 'Forearm', 'Hand', 'Thigh', 'Calf', 'Foot'].map((b) => `${S}_${b}`))];
+function fitSetup(rig, bones, grow) {
+  if (!(body.weight > 0) || !grow.size || !rig.outer) return null;
+  const map = new Map();
+  for (const b of FIT_BONES) { const o = bones.get('Bip01_' + b); if (o) map.set(b, o); }
+  if (!map.has('Pelvis') || !map.has('Spine')) return null;
+  const at = (n) => (rig.B.has('Bip01_' + n) ? new THREE.Vector3().setFromMatrixPosition(rig.B.get('Bip01_' + n)) : null);
+  // the clavicle is never stretched nor animated in length: its length on screen over its length in
+  // bind space gives the scale of the character on screen (world actors can be scaled)
+  const c0 = at('L_Clavicle'), c1 = at('L_UpperArm');
+  const ref = c0 && c1 && map.has('L_Clavicle') && map.has('L_UpperArm') ? c0.distanceTo(c1) : 0;
+  const R = new Map(), G = new Map(), basis = new Map();
+  for (const [name, o] of rig.outer) {
+    const k = name.replace(/^Bip01_/, '');
+    R.set(k, o); G.set(k, grow.get(name) || 0); basis.set(k, rig.basis.get(name));
+  }
+  return { bones: map, R, G, basis, ref, saved: [] };
+}
+// the fit of a copy of the character (world actors): same sizes, its own bones
+export function bodyFitClone(fit, pairs) {
+  if (!fit) return null;
+  const bones = new Map();
+  for (const [k, b] of fit.bones) if (pairs.has(b)) bones.set(k, pairs.get(b));
+  return { ...fit, bones, saved: [] };
+}
+
+// closest points of the segments p1-q1 and p2-q2 (c1, c2); returns the parameter on the first,
+// _segT gets the one on the second
+const _d1 = new THREE.Vector3(), _d2 = new THREE.Vector3(), _r = new THREE.Vector3();
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+let _segT = 0;
+function segSeg(p1, q1, p2, q2, c1, c2) {
+  _d1.subVectors(q1, p1); _d2.subVectors(q2, p2); _r.subVectors(p1, p2);
+  const a = _d1.dot(_d1), e = _d2.dot(_d2), f = _d2.dot(_r), E = 1e-12;
+  let s = 0, t = 0;
+  if (a <= E && e <= E) { s = 0; t = 0; } else if (a <= E) { t = clamp01(f / e); } else {
+    const c = _d1.dot(_r);
+    if (e <= E) { s = clamp01(-c / a); } else {
+      const b = _d1.dot(_d2), den = a * e - b * b;
+      s = den > E ? clamp01((b * f - c * e) / den) : 0;
+      t = (b * s + f) / e;
+      if (t < 0) { t = 0; s = clamp01(-c / a); } else if (t > 1) { t = 1; s = clamp01((b - c) / a); }
+    }
+  }
+  c1.copy(p1).addScaledVector(_d1, s); c2.copy(p2).addScaledVector(_d2, t);
+  _segT = t;
+  return s;
+}
+// how far two capsules are pushed apart: g = gap between their skins in the animation (< 0:
+// crossing), D = what the build added on the two facing sides. All of D when they touched or
+// crossed; with a gap, a little more than D - g, down to nothing at 2 D. d + push keeps growing
+// with d (slope of push >= -1): nothing jumps or turns back.
+// Far inside each other (more than a fifth of the thinner one, r): not two limbs that cross but
+// two parts that join (the arm at the armpit, the thighs at the crotch), which the capsules only
+// round off; the push fades out there.
+function fitPush(g, D, r) {
+  if (!(D > 0) || g >= 2 * D) return 0;
+  if (g <= 0) return D * sstep(-0.6 * r, -0.2 * r, g);
+  return (2 * D - g) * (2 * D - g) / (4 * D);
+}
+
+const _x = new THREE.Vector3(), _c = new THREE.Vector3(), _n = new THREE.Vector3(), _v = new THREE.Vector3(),
+  _w = new THREE.Vector3(), _om = new THREE.Vector3(), _l = new THREE.Vector3(),
+  _qa = new THREE.Quaternion(), _qp = new THREE.Quaternion(), _qw = new THREE.Quaternion();
+// turn a bone by the rotation vector om (world space, radians), its children with it
+function fitTurn(f, bone, om, track) {
+  const ang = om.length();
+  if (ang < 1e-5) return;
+  _qa.setFromAxisAngle(_v.copy(om).divideScalar(ang), Math.min(FIT_MAX, ang));
+  // a world turn q of a bone: local' = P^-1 q P local (P: world rotation of the parent)
+  if (bone.parent) bone.parent.getWorldQuaternion(_qp); else _qp.identity();
+  const before = track ? bone.quaternion.clone() : null;
+  bone.quaternion.premultiply(_qp).premultiply(_qa).premultiply(_qp.invert()).normalize();
+  if (track) f.saved.push({ obj: bone, before, after: bone.quaternion.clone() });
+  bone.updateMatrixWorld(true);
+}
+// rotation vector that moves the point x (turning around the joint j) by the push p
+function fitOmega(j, x, p, out) {
+  _v.subVectors(x, j);
+  const l2 = _v.lengthSq();
+  if (l2 < 1e-12) return out.set(0, 0, 0);
+  return out.crossVectors(_v, p).divideScalar(l2);
+}
+
+// each frame, after the animation and the stretch (track: false for a one-off pose, as the export)
+export function bodyFit(rig, track = true) {
+  const f = rig?.fit;
+  if (!f) return;
+  const B = f.bones, pos = new Map();
+  B.get('Pelvis').updateWorldMatrix(true, true);
+  const P = (k) => {
+    let v = pos.get(k);
+    if (!v) { const b = B.get(k); if (!b) return null; v = new THREE.Vector3().setFromMatrixPosition(b.matrixWorld); pos.set(k, v); }
+    return v;
+  };
+  const fresh = (...ks) => ks.forEach((k) => pos.delete(k));
+  let sc = 1;
+  if (f.ref > 0) { const a = P('L_Clavicle'), b = P('L_UpperArm'); if (a && b) sc = a.distanceTo(b) / f.ref || 1; }
+  // reach of the skin of capsule k toward the world direction n, at t along it (before the build)
+  const R = (k, n, t) => {
+    const r = f.R.get(k), bs = f.basis.get(k), b = B.get(k);
+    if (!r || !bs || !b) return 0;
+    _l.copy(n).applyQuaternion(b.getWorldQuaternion(_qw).invert());
+    const x = ((Math.atan2(_l.dot(bs.w), _l.dot(bs.u)) / (2 * Math.PI) + 1) % 1) * FIT_NB;
+    const i = Math.floor(x) % FIT_NB, i2 = (i + 1) % FIT_NB, u = x - Math.floor(x);
+    const y = Math.min(FIT_NR - 1, Math.max(0, clamp01(t) * FIT_NR - 0.5)), j = Math.min(FIT_NR - 2, Math.floor(y)), v = y - j;
+    const row = (jj) => r[jj * FIT_NB + i] * (1 - u) + r[jj * FIT_NB + i2] * u;
+    return (FIT_NR > 1 ? row(j) * (1 - v) + row(j + 1) * v : row(0)) * sc;
+  };
+  const G = (k) => f.G.get(k) || 0;
+  const cap = (a, b, k) => (a && b ? { a, b, k } : null);
+
+  // obstacles: the torso (the hips from between the thighs to the spine, then the spine) ...
+  const torso = () => {
+    const lt = P('L_Thigh'), rt = P('R_Thigh');
+    const hip = lt && rt ? lt.clone().add(rt).multiplyScalar(0.5) : P('Pelvis');
+    return [cap(hip, P('Spine'), 'Pelvis'), cap(P('Spine'), P('Spine1'), 'Spine'),
+      cap(P('Spine1'), P('Spine2'), 'Spine1'), cap(P('Spine2'), P('Neck'), 'Spine2')].filter(Boolean);
+  };
+  // ... and the legs, for the hands
+  const legs = () => ['L', 'R'].flatMap((S) => [cap(P(`${S}_Thigh`), P(`${S}_Calf`), `${S}_Thigh`),
+    cap(P(`${S}_Calf`), P(`${S}_Foot`), `${S}_Calf`)]).filter(Boolean);
+  // the part t0 … t1 of a limb bone (a-b, capsule key), turned at a away from the obstacles
+  const away = (bone, a, b, t0, t1, key, obs) => {
+    const p = a.clone().lerp(b, t0), q = a.clone().lerp(b, t1);
+    let max = 0;
+    _om.set(0, 0, 0);
+    for (const o of obs) {
+      const s = segSeg(p, q, o.a, o.b, _x, _c), to = _segT;
+      _n.subVectors(_x, _c);
+      const d = _n.length();
+      if (d < 1e-6) continue;
+      _n.divideScalar(d);
+      const ro = R(o.k, _n, to), rl = R(key, _w.copy(_n).negate(), t0 + s * (t1 - t0));
+      const push = fitPush(d - ro - rl, ro * G(o.k) + rl * G(key), Math.min(ro, rl));
+      if (push <= 0) continue;
+      fitOmega(a, _x, _n.multiplyScalar(push), _w);
+      _om.add(_w);
+      max = Math.max(max, _w.length());
+    }
+    // two obstacles on the same side (two pieces of the spine) do not add up
+    const l = _om.length();
+    if (l > max && l > 0) _om.multiplyScalar(max / l);
+    fitTurn(f, bone, _om, track);
+  };
+
+  for (const S of ['L', 'R']) {
+    const ua = B.get(`${S}_UpperArm`), fa = B.get(`${S}_Forearm`);
+    if (!ua || !fa) continue;
+    // upper arm: not its top half, always against the shoulder
+    const s0 = P(`${S}_UpperArm`), e0 = P(`${S}_Forearm`);
+    if (s0 && e0) away(ua, s0, e0, 0.45, 1, `${S}_UpperArm`, torso());
+    fresh(`${S}_Forearm`, `${S}_Hand`);
+    // forearm, and the hand past its end
+    const e1 = P(`${S}_Forearm`), h1 = P(`${S}_Hand`);
+    if (e1 && h1) away(fa, e1, h1, 0, 1.3, `${S}_Forearm`, [...torso(), ...legs()]);
+    fresh(`${S}_Hand`);
+  }
+
+  // the legs apart from each other, half each: thighs (not their top, against the hips), then calves
+  const pair = (top, bot, from) => {
+    const L = B.get(`L_${top}`), Rb = B.get(`R_${top}`);
+    const la = P(`L_${top}`), lb = P(`L_${bot}`), ra = P(`R_${top}`), rb = P(`R_${bot}`);
+    if (!L || !Rb || !la || !lb || !ra || !rb) return;
+    const s = segSeg(la.clone().lerp(lb, from), lb, ra.clone().lerp(rb, from), rb, _x, _c), t = _segT;
+    _n.subVectors(_x, _c);
+    const d = _n.length();
+    if (d < 1e-6) return;
+    _n.divideScalar(d);
+    const rr = R(`R_${top}`, _n, from + t * (1 - from)), rl = R(`L_${top}`, _w.copy(_n).negate(), from + s * (1 - from));
+    const push = fitPush(d - rl - rr, rl * G(`L_${top}`) + rr * G(`R_${top}`), Math.min(rl, rr)) / 2;
+    if (push <= 0) return;
+    const xl = _x.clone(), xr = _c.clone(), nl = _n.clone().multiplyScalar(push), nr = nl.clone().negate();
+    fitTurn(f, L, fitOmega(la, xl, nl, new THREE.Vector3()), track);
+    fitTurn(f, Rb, fitOmega(ra, xr, nr, new THREE.Vector3()), track);
+  };
+  pair('Thigh', 'Calf', 0.45);
+  fresh('L_Calf', 'R_Calf', 'L_Foot', 'R_Foot');
+  pair('Calf', 'Foot', 0);
 }
 // ---------- jiggle (male breasts) ----------
 // The women's breasts have bones of their own, moved by the game's animations. The breasts grown

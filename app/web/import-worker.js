@@ -165,7 +165,7 @@ async function run(files) {
       const c = manifest.characters[i];
       progress('masks', i, manifest.characters.length * 2, 'Masques des yeux');
       const circles = PG.EYES[c.folder], fc = c.base.fc;
-      if (!circles || !fc) continue;
+      if (!circles || !circles.length || !fc) continue;
       const raw = get(AV + c.folder + '/' + fc.model.toLowerCase() + '.mpet');
       if (!raw) continue;
       const model = PG.parsePet(raw, 'mpet');
@@ -176,7 +176,7 @@ async function run(files) {
       if (!src) continue;
       const img = await decodeImage(src, tex);
       const name = tex.toLowerCase().replace(/\.[^.]+$/, '') + '_iris.png';
-      put(`data/eyes/${c.folder}/${name}`, await encodeMask(PG.irisMask(img, circles), img.w, img.h));
+      put(`data/eyes/${c.folder}/${name}`, await encodeRgb(PG.irisMask(img, circles, PG.STYLE_EYES[c.folder]), img.w, img.h));
       manifest.eyes[`${c.folder}/${tex.toLowerCase()}`] = `../data/eyes/${c.folder}/${name}`;
     }
 
@@ -240,6 +240,13 @@ async function encodeMask(mask, w, h) {
   const d = new ImageData(w, h);
   for (let i = 0; i < w * h; i++) { d.data[i * 4] = d.data[i * 4 + 1] = d.data[i * 4 + 2] = mask[i]; d.data[i * 4 + 3] = 255; }
   c.getContext('2d').putImageData(d, 0, 0);
+  return toPng(c);
+}
+
+// an RGBA image (Uint8ClampedArray) as PNG
+async function encodeRgb(data, w, h) {
+  const c = new OffscreenCanvas(w, h);
+  c.getContext('2d').putImageData(new ImageData(data, w, h), 0, 0);
   return toPng(c);
 }
 

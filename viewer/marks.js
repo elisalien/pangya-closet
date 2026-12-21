@@ -528,7 +528,10 @@ export const MARKS = [
   { id: 'handR', zone: 'body', label: 'Main droite', sub: 'Croix', decals: [{ kind: 'hand', side: 'R', stamp: 'cross', w: 0.75 }] },
 ];
 // tat: tattoo id -> side ('L', 'R', 'LR'; true for the face and torso), ink: chosen ink colour
-export const marks = { on: [], band: 'rose', tat: {}, ink: INKS[0][1] };
+export const marks = { on: [], band: 'rose', tat: {}, ink: INKS[0][1], tadj: {} };
+// the wearer's own fit of a worn tattoo (marks.tadj[id]): s size (x), x side and y height
+// shifts (in widths of the stamp), r turn (degrees). Bands around a limb: size and height only.
+export const TAT_ADJUST = [['s', 'Taille', 0.4, 2, 1], ['y', 'Haut / bas', -1, 1, 0], ['x', 'Côté', -1, 1, 0], ['r', 'Rotation', -180, 180, 0]];
 const MODE = { paint: 0, mul: 1, tint: 2, ink: 3 };
 
 // Makeup: one style per kind (null = none), its colour and intensity, and the fit sliders.
@@ -628,10 +631,25 @@ function placeTattoos(ctx, push) {
   };
   const la = ctx.bone('Bip01_L_UpperArm'), ra = ctx.bone('Bip01_R_UpperArm');
   const span = la && ra ? la.distanceTo(ra) : null;
+  // push with the wearer's fit: shifted in the stamp's plane, then put back on the skin (first
+  // surface along the stamp's direction), larger or smaller, turned. On one side of the body the
+  // side shift and the turn are mirrored, so that a pair (both arms, both cheeks) stays symmetric.
+  const fitted = (aj, meshes) => (!aj ? push : (center, dir, up, w, stamp, rot = 0, flip = false, tint = null, hk = 1) => {
+    const m = center.x < -0.1 * w ? -1 : 1;
+    let c = center;
+    if (aj.x || aj.y) {
+      const D = dir.clone().normalize(), R = new THREE.Vector3().crossVectors(D, up).normalize();
+      const Up = new THREE.Vector3().crossVectors(R, D).normalize();
+      const at = center.clone().addScaledVector(R, (aj.x || 0) * m * w).addScaledVector(Up, (aj.y || 0) * w);
+      c = hitAlong(meshes, at, D, w * 1.5)?.point || at;
+    }
+    return push(c, dir, up, w * (aj.s || 1), stamp, rot + (aj.r || 0) * m, flip, tint, hk);
+  });
   for (const [id, chosen] of Object.entries(marks.tat || {})) {
     const tt = TATTOOS.find((t) => t.id === id);
     if (!tt) continue;
     const ink = rgbOf(tt.ink || marks.ink);
+    const aj = marks.tadj?.[id], pushF = fitted(aj, ctx.face), pushB = fitted(aj, ctx.body);
     for (const d of tt.decals) {
       const tint = { c: COLOUR_STAMPS.has(d.stamp) ? { r: 1, g: 1, b: 1 } : ink, k: 1, skin: 0 };
       if (d.face) {
@@ -655,7 +673,7 @@ function placeTattoos(ctx, push) {
           if (!hit) continue;
           normalSign(hit, FRONT);
           const left = vx < 0 && d.mirror;
-          push(hit.point, FRONT, UPV, d.w * s, d.stamp, left ? -(d.rot || 0) : d.rot || 0, left, tint);
+          pushF(hit.point, FRONT, UPV, d.w * s, d.stamp, left ? -(d.rot || 0) : d.rot || 0, left, tint);
         }
         continue;
       }
@@ -669,7 +687,7 @@ function placeTattoos(ctx, push) {
         const hit = hitAlong(ctx.body, at, D, span);
         if (!hit) continue;
         normalSign(hit, D);
-        push(hit.point, D, UPV, d.w * span, d.stamp, d.rot || 0, !!d.flip, tint, d.h || 1);
+        pushB(hit.point, D, UPV, d.w * span, d.stamp, d.rot || 0, !!d.flip, tint, d.h || 1);
         continue;
       }
       const sides = d.side || (typeof chosen === 'string' ? chosen : tt.side || 'LR');
@@ -683,21 +701,22 @@ function placeTattoos(ctx, push) {
           // back of the hand from above (palms down), else from the front
           let D = DOWN, hit = hitAlong(ctx.body, at, DOWN, len * 0.5);
           if (!hit) { D = FRONT; hit = hitAlong(ctx.body, at, FRONT, len * 0.5); }
-          if (hit) { normalSign(hit, D); push(hit.point, D, along, d.w * len * 0.6, d.stamp, d.rot || 0, S === 'L', tint); }
+          if (hit) { normalSign(hit, D); pushB(hit.point, D, along, d.w * len * 0.6, d.stamp, d.rot || 0, S === 'L', tint); }
           continue;
         }
         const sg = seg(d.wrap || d.plane, S);
         if (!sg) continue;
         const [P, Q] = sg;
         if (d.wrap) {
-          const span2 = d.t0 != null, t = span2 ? (d.t0 + d.t1) / 2 : d.t;
+          // the fit: height along the limb (up = towards the body), size of the band
+          const span2 = d.t0 != null, t = Math.min(0.95, Math.max(0.05, (span2 ? (d.t0 + d.t1) / 2 : d.t) - (aj?.y || 0) * 0.3));
           const L = limbAt(P, Q, t);
-          const half = span2 ? (d.t1 - d.t0) * L.len / 2 : Math.PI * L.radius * (A.rects[d.stamp]?.aspect || 0.2);
+          const half = (span2 ? (d.t1 - d.t0) * L.len / 2 : Math.PI * L.radius * (A.rects[d.stamp]?.aspect || 0.2)) * (aj?.s || 1);
           push.wrap(L.c, L.axis, L.D, L.radius, half, d.stamp, tint);
         } else {
           const L = limbAt(P, Q, d.t ?? 0.5);
           if (!L.front) continue;
-          push(L.front.point, L.D, L.axis, d.w * L.len, d.stamp, d.rot || 0, !!d.flip, tint, d.h || 1);
+          pushB(L.front.point, L.D, L.axis, d.w * L.len, d.stamp, d.rot || 0, !!d.flip, tint, d.h || 1);
         }
       }
     }
@@ -867,11 +886,11 @@ export function placeMarks(ctx) {
 }
 
 // ---------- blink and talking mouth ----------
-// The blink and the talking mouth redraw the face texture (faces.js frames: eyelids at 3
+// The blink and the talking mouth redraw the face texture (faces.js frames: eyelids at 5
 // closures, mouths at 3 openings); the makeup decals follow them: the eyeshadow stretches down
 // with the lid (its top, the crease, stays), the lipstick stretches with the open mouth and
 // leaves the inside of the mouth (teeth, tongue) alone.
-const CLOSURES = [0, 0.45, 0.8, 1.0]; // per eye frame (0 = open), as in faces.js
+const CLOSURES = [0, 0.2, 0.45, 0.7, 0.9, 1.0]; // per eye frame (0 = open), as in faces.js
 const OPENINGS = [0, 0.35, 0.65, 1.0]; // per mouth frame (0 = shut)
 // opening of the mouth frames under the mouth line, in mouth half widths (faces.js: hw * depth)
 const MOUTH_DEPTH = [0, 0.3, 0.41, 0.55];
@@ -1008,7 +1027,47 @@ function tattooThumb(tt, skinHex, S = 64) {
   return c.toDataURL();
 }
 const SIDES = [['R', 'Droit'], ['L', 'Gauche'], ['LR', 'Les deux']];
-/** chips of the tattoos of some zones (tattoos.js), the side of the limb ones, the ink colour */
+// size, place and turn of a worn tattoo (marks.tadj); the open ones stay open when rebuilt
+function tattooFit(tt, onChange) {
+  const det = document.createElement('details');
+  det.className = 'adjust advanced tat-fit';
+  det.innerHTML = '<summary></summary>';
+  det.querySelector('summary').textContent = `Ajuster : ${tt.label}`;
+  const bands = tt.decals.every((d) => d.wrap);
+  const cur = () => marks.tadj[tt.id] || {};
+  for (const [k, label, min, max, def] of TAT_ADJUST) {
+    if (bands && (k === 'x' || k === 'r')) continue;
+    const row = document.createElement('label');
+    row.innerHTML = `<span>${label}</span><input type="range" min="${min}" max="${max}" step="${k === 'r' ? 1 : 0.01}"><output></output>`;
+    const r = row.querySelector('input'), o = row.querySelector('output');
+    const show = (v) => { o.textContent = k === 's' ? Math.round(v * 100) + ' %' : k === 'r' ? Math.round(v) + '°' : (v > 0 ? '+' : '') + v.toFixed(2); };
+    r.value = cur()[k] ?? def;
+    show(+r.value);
+    r.setAttribute('aria-label', `${tt.label} : ${label.toLowerCase()}`);
+    r.title = 'Double-clic : valeur d\'origine';
+    r.oninput = () => {
+      const next = { ...cur(), [k]: +r.value };
+      if (next[k] === def) delete next[k];
+      marks.tadj = { ...marks.tadj };
+      if (Object.keys(next).length) marks.tadj[tt.id] = next; else delete marks.tadj[tt.id];
+      show(+r.value);
+      onChange(false);
+    };
+    r.ondblclick = () => { r.value = def; r.oninput(); };
+    det.appendChild(row);
+  }
+  const reset = document.createElement('button');
+  reset.className = 'pill small';
+  reset.textContent = 'Taille et place d\'origine';
+  reset.onclick = () => { marks.tadj = { ...marks.tadj }; delete marks.tadj[tt.id]; onChange(true); };
+  det.appendChild(reset);
+  det.open = tattooFit.open.has(tt.id);
+  det.ontoggle = () => { if (det.open) tattooFit.open.add(tt.id); else tattooFit.open.delete(tt.id); };
+  return det;
+}
+tattooFit.open = new Set();
+/** chips of the tattoos of some zones (tattoos.js), the side of the limb ones, the ink colour.
+ *  onChange(rebuild): false while a fit slider moves (the panel is kept), else true */
 export function tattooPanel(zones, skinHex, onChange) {
   const box = document.createElement('div');
   for (const zone of zones) {
@@ -1031,10 +1090,10 @@ export function tattooPanel(zones, skinHex, onChange) {
       b.querySelector('small').textContent = tt.sub;
       b.onclick = () => {
         const next = { ...marks.tat };
-        if (on) delete next[tt.id];
+        if (on) { delete next[tt.id]; marks.tadj = { ...marks.tadj }; delete marks.tadj[tt.id]; }
         else next[tt.id] = tt.side || true;
         marks.tat = next;
-        onChange();
+        onChange(true);
       };
       chips.appendChild(b);
     }
@@ -1051,11 +1110,12 @@ export function tattooPanel(zones, skinHex, onChange) {
         b.className = 'pill small' + (marks.tat[tt.id] === v ? ' on' : '');
         b.textContent = name;
         b.setAttribute('aria-pressed', marks.tat[tt.id] === v);
-        b.onclick = () => { marks.tat = { ...marks.tat, [tt.id]: v }; onChange(); };
+        b.onclick = () => { marks.tat = { ...marks.tat, [tt.id]: v }; onChange(true); };
         row.appendChild(b);
       }
       box.appendChild(row);
     }
+    for (const tt of list.filter((t) => marks.tat[t.id])) box.appendChild(tattooFit(tt, onChange));
   }
   const sub = document.createElement('div');
   sub.className = 'sub';
@@ -1068,7 +1128,7 @@ export function tattooPanel(zones, skinHex, onChange) {
     b.setAttribute('aria-label', name);
     b.classList.toggle('on', marks.ink === hex);
     b.style.background = hex;
-    b.onclick = () => { marks.ink = hex; onChange(); };
+    b.onclick = () => { marks.ink = hex; onChange(true); };
     row.appendChild(b);
   }
   box.append(sub, row);
@@ -1078,7 +1138,12 @@ export function tattooPanel(zones, skinHex, onChange) {
     clr.className = 'pill small';
     clr.textContent = 'Tout enlever';
     clr.style.marginTop = '8px';
-    clr.onclick = () => { const next = { ...marks.tat }; worn.forEach((id) => delete next[id]); marks.tat = next; onChange(); };
+    clr.onclick = () => {
+      const next = { ...marks.tat }, adj = { ...marks.tadj };
+      worn.forEach((id) => { delete next[id]; delete adj[id]; });
+      marks.tat = next; marks.tadj = adj;
+      onChange(true);
+    };
     box.appendChild(clr);
   }
   return box;

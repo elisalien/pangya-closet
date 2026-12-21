@@ -8,7 +8,7 @@
 // - Serves the downloaded zip back to the import worker at /__client/zip (Range requests), so the
 //   worker reads it like a local file.
 'use strict';
-const { app, BrowserWindow, ipcMain, shell, dialog, Menu, net, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, Menu, net, screen, systemPreferences } = require('electron');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -91,14 +91,104 @@ function startServer() {
       let rel;
       try { rel = decodeURIComponent(new URL(req.url, ORIGIN).pathname); } catch (e) { res.writeHead(400); res.end(); return; }
       if (rel === '/__client/zip') return sendFile(req, res, zipPath(), 'application/zip');
+      if (rel === '/api/spout' && req.method === 'GET') return json(res, 200, spoutInfo());
+      if (rel === '/api/restart' && req.method === 'POST') {
+        if (req.headers.origin && req.headers.origin !== ORIGIN) { res.writeHead(403); res.end(); return; }
+        spoutRestart();
+        return json(res, 202, { restarting: true });
+      }
       if (rel.endsWith('/')) rel += 'index.html';
       const file = path.normalize(path.join(WEB, rel));
       if (!file.startsWith(WEB + path.sep)) { res.writeHead(403); res.end(); return; }
       sendFile(req, res, file, TYPES[path.extname(file).slice(1).toLowerCase()] || 'application/octet-stream');
     });
     server.on('error', reject);
+    server.on('upgrade', spoutUpgrade);
     server.listen(PORT, '127.0.0.1', () => resolve(server));
   });
+}
+const json = (res, code, obj) => {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Content-Length': Buffer.byteLength(body) });
+  res.end(body);
+};
+
+// ---------- Spout output (Windows) ----------
+// Same protocol as tools/serve.py, so the viewer is unchanged: GET /api/spout tells it the output
+// is there, its frames come over WebSockets on this server (binary: uint32 width, uint32 height
+// with flags, uint32 frame number, then RGBA), and native/spout (spout.node, SpoutDX) publishes
+// the newest one as the Spout sender "Pangya Closet". The sender is created on the first
+// connection and kept until the app quits, so receivers keep the source between two outputs.
+const SPOUT_NAME = 'Pangya Closet';
+const spoutOut = { lib: null, error: null, open: false, clients: new Map(), session: null, seq: 0, wss: null };
+if (process.platform === 'win32') {
+  try {
+    // native modules cannot load from inside app.asar: electron-builder unpacks them (asarUnpack)
+    const file = path.join(__dirname, 'native', 'spout', 'bin', `spout-win32-${process.arch}.node`).replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
+    spoutOut.lib = require(file);
+  } catch (e) { spoutOut.error = e.message; }
+} else spoutOut.error = 'Spout existe seulement sous Windows';
+
+function spoutInfo() {
+  if (!spoutOut.lib) return { spout: false, error: spoutOut.error };
+  const st = spoutOut.lib.stats();
+  if (st.error) return { spout: false, error: st.error };
+  return { spout: true, ready: true, port: PORT, name: st.name || SPOUT_NAME, clients: spoutOut.clients.size,
+    received: st.received || 0, sent: st.sent || 0, skipped: st.skipped || 0, fps: Math.round((st.fps || 0) * 10) / 10 };
+}
+
+// The "Redémarrer le serveur" button: a fresh sender (same name), the viewer reconnects.
+function spoutRestart() {
+  for (const ws of spoutOut.clients.keys()) ws.close(1012, 'restart');
+  if (spoutOut.open) spoutOut.lib.close();
+  spoutOut.open = false;
+}
+
+// While a viewer sends, the window keeps full speed when minimized or behind other windows.
+function spoutThrottle() {
+  if (win && !win.isDestroyed()) win.webContents.setBackgroundThrottling(spoutOut.clients.size === 0);
+}
+
+function spoutUpgrade(req, socket, head) {
+  // only the app's own pages may send (a page of another site must not reach the sender)
+  if (!spoutOut.lib || req.headers.origin !== ORIGIN) { socket.destroy(); return; }
+  if (!spoutOut.wss) {
+    const { WebSocketServer } = require('ws');
+    spoutOut.wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 8192 * 8192 * 4 + 12 });
+  }
+  spoutOut.wss.handleUpgrade(req, socket, head, (ws) => spoutConnection(ws, req));
+}
+
+function spoutConnection(ws, req) {
+  if (!spoutOut.open) { spoutOut.lib.open(SPOUT_NAME); spoutOut.open = true; }
+  // one viewer at a time: a newer one replaces the older ones. A viewer opens several sockets
+  // with the same ?session= and numbers its frames across them.
+  let session;
+  try { session = new URL(req.url, ORIGIN).searchParams.get('session'); } catch (e) { /* none */ }
+  session = session || Math.random().toString(36).slice(2);
+  for (const [old, s] of spoutOut.clients) if (s !== session) old.close(4000, 'replaced by another viewer');
+  if (spoutOut.session !== session) { spoutOut.session = session; spoutOut.seq = 0; }
+  spoutOut.clients.set(ws, session);
+  spoutThrottle();
+  ws.on('message', (msg, isBinary) => {
+    if (!isBinary || msg.length < 8) return;
+    const w = msg.readUInt32LE(0);
+    let h = msg.readUInt32LE(4);
+    const topDown = !!(h & 0x80000000); // bit 31: rows already top row first
+    let size = 8;
+    if (h & 0x40000000) { // bit 30: a frame number follows
+      size = 12;
+      if (msg.length < size) return;
+      const seq = msg.readUInt32LE(8);
+      if (seq <= spoutOut.seq) return; // overtaken by a newer frame on another socket
+      spoutOut.seq = seq;
+    }
+    h &= 0x3FFFFFFF;
+    if (!w || !h || w > 8192 || h > 8192 || msg.length !== size + w * h * 4) return;
+    spoutOut.lib.push(msg.subarray(size), w, h, topDown);
+  });
+  ws.on('close', () => { spoutOut.clients.delete(ws); spoutThrottle(); });
+  ws.on('error', () => ws.terminate());
 }
 
 // ---------- client download ----------
@@ -437,6 +527,19 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
   win.once('ready-to-show', () => { if (small) win.maximize(); win.show(); });
+  // Permissions (VTuber mode: microphone and webcam, storage, clipboard…) only for the app's own
+  // pages. On macOS the system asks once for the camera and the microphone (Info.plist texts).
+  win.webContents.session.setPermissionRequestHandler(async (wc, perm, cb, details) => {
+    if (!(details.requestingUrl || '').startsWith(ORIGIN)) return cb(false);
+    if (perm === 'media' && MAC) {
+      for (const t of details.mediaTypes || []) {
+        const kind = t === 'video' ? 'camera' : t === 'audio' ? 'microphone' : null;
+        if (kind && systemPreferences.getMediaAccessStatus(kind) !== 'granted'
+            && !(await systemPreferences.askForMediaAccess(kind).catch(() => false))) return cb(false);
+      }
+    }
+    cb(true);
+  });
   // a crashed or killed page (out of memory, GPU reset) reloads instead of staying blank
   win.webContents.on('render-process-gone', (e, d) => {
     if (d.reason === 'clean-exit') return;
@@ -503,4 +606,6 @@ app.whenReady().then(async () => {
 });
 // The app is one window: closing it quits, on macOS too (the download asks before).
 app.on('window-all-closed', () => app.quit());
+// frees the Spout sender name right away (a receiver then shows the source as gone)
+app.on('will-quit', () => { if (spoutOut.open) spoutOut.lib.close(); });
 app.on('activate', () => { if (win && !win.isDestroyed()) win.show(); });

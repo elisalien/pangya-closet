@@ -35,12 +35,14 @@ export function createBodyTrack(v) {
     return t.landmarker;
   }
 
-  async function start({ stream, video } = {}) {
+  // deviceId: the webcam picked in the VTuber panel (default: the system's one)
+  async function start({ stream, video, deviceId } = {}) {
     stop();
     await load();
     if (video) t.video = video; // test: a video file instead of the webcam
     else {
-      t.stream = stream || await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, frameRate: 30 }, audio: false });
+      t.stream = stream || await navigator.mediaDevices.getUserMedia({
+        video: { width: 640, height: 480, frameRate: 30, ...(deviceId ? { deviceId: { exact: deviceId } } : {}) }, audio: false });
       t.video = document.createElement('video');
       t.video.muted = true; t.video.playsInline = true;
       t.video.srcObject = t.stream;

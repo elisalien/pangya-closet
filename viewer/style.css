@@ -374,6 +374,7 @@ body.lite-ui .glass { -webkit-backdrop-filter: none; backdrop-filter: none; back
 .piercing-del:hover { background: rgba(20,24,38,.08); color: inherit; }
 .piercing-del svg { width: 14px; height: 14px; }
 .adjust label output { flex: 0 0 34px; text-align: right; font-variant-numeric: tabular-nums; }
+.tat-fit label output { flex-basis: 44px; white-space: nowrap; }
 
 /* ---------- World tab (world.js) ---------- */
 #pane-world kbd { font: 600 11px/1 Inter, system-ui, sans-serif; padding: 2px 5px; border-radius: 5px; background: rgba(20,24,38,.07); }

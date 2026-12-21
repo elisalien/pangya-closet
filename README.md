@@ -155,7 +155,12 @@ powershell -ExecutionPolicy Bypass -File tools\install_shortcut.ps1
     (with the shadow), fill and rim (colour, intensity, direction, height), and up to 6 coloured point
     lights ("Projecteurs", shown as small balls only on screen). The edited lighting is kept in the
     browser; clicking a preset goes back to it.
-- Spout output (local only, with `tools/serve.py`): the cast button in the top bar, or Ambiance >
+- VTuber mode (top of Ambiance): the mouth follows the microphone or an audio file, and with
+  "Suivre le corps" the bust, neck and arms follow the webcam (MediaPipe Pose, bundled, offline).
+  "Caméra" picks the webcam (kept on this computer); pick another one when the default one is
+  busy or virtual (OBS, NDI). Nothing is recorded or sent. In the desktop app the camera and the
+  microphone are only allowed for its own pages; macOS asks once.
+- Spout output (with `tools/serve.py`, or built into the Windows desktop app): the cast button in the top bar, or Ambiance >
   "Sortie Spout", sends the view in realtime as the Spout sender "Pangya Closet" (Resolume,
   TouchDesigner, OBS with the Spout plugin…). It is rendered apart from the screen: fixed size
   (720p, 1080p, vertical 1080×1920, square), 30 or 60 fps, no panel offset, same camera, lighting
@@ -165,6 +170,12 @@ powershell -ExecutionPolicy Bypass -File tools\install_shortcut.ps1
   (profile `data\chrome-profile`, so its saved looks are separate from your usual Chrome) with the
   switches that stop Chrome from slowing down a minimized or covered window, and the output starts
   by itself. In a normal Chrome tab the output keeps going when the tab is hidden, but slower.
+  In the desktop app (Windows x64) there is nothing to install: `app/main.js` takes the same
+  frames on its own server and `app/native/spout` (a small N-API module built on SpoutDX, binary
+  kept in git as `bin/spout-win32-x64.node`) publishes them. The sender is created on the first
+  output and gets "Pangya Closet_1" when the name is taken (for example by `tools/serve.py`).
+  "Redémarrer le sender Spout" recreates it. Rebuild the module with `npm run build:spout` in
+  `app/` (Visual Studio Build Tools, C++ workload). Not on Windows on ARM, macOS or Linux.
   URL options: `?spout=1&size=1280x720&fps=60`. The frames are read back from the GPU
   asynchronously (pixel buffers and fences, one frame of latency; `&readback=sync` for the old
   blocking read) and sent on two WebSockets at once (one carries about 30 frames of 1080p a
@@ -288,6 +299,29 @@ Saved looks (the "Looks" tab) are kept in the browser's localStorage: character,
    python tools\build_manifest.py data\extracted\data data\glb viewer
    ```
 
+7. Optional: items of the other regional clients (US, TH, EU, KR, TW, SG, BR, ID) that JP 987
+   does not have. `region_diff.py` takes a client zip from the Pangya Inventory share (or a
+   folder of its paks), keeps in `data\regions\<client>\files` the files no earlier client had
+   (same path and size), and lists them in `diff.tsv`; `data\regions\seen.tsv` accumulates what
+   has been seen, so run the clients newest first. Zips in Deflate64 go through 7-Zip.
+
+   ```powershell
+   python tools\region_diff.py PangYa_Client_US_851.zip
+   ```
+
+   Then `build_region_items.py` converts the new avatar models to `.glb`, copies their textures
+   and shop icons, and finds their item records (name, icon, colour variants) in the regional
+   Part.iff files (544, 528, 512 or 500-byte records; the newest TH, SG 320 and BR 300 databases
+   are encrypted). French names come from `data\i18n\items_regions.fr.json`; models without a
+   record are named by series in `data\i18n\region_series.fr.json` (named from their previews).
+   It writes `data\region_items\variants.json`, which the viewer lists after the game's items
+   (items without a shop icon get a rendered thumbnail), and the desktop app ships with
+   `data/hair` and `data/clothes`:
+
+   ```powershell
+   python -I tools\build_region_items.py
+   ```
+
 ## Tools
 
 - `pak_extract.py`: classic PangYa pak reader (XTEA file table, custom LZ77). Python port of
@@ -338,7 +372,7 @@ the client, `PangYa_Client_JP_987.zip` (3.63 GB), from the Pangya Inventory shar
 - `web/viewer/`: copy of `viewer/` made by `tools/build_app.py` (three.js from `viewer/lib`, so the
   Closet works offline; `boot.js` starts the service worker first). Run it after any change to the
   viewer (`npm start` and `npm run dist` run it too).
-- `web/data/hair/`, `web/data/clothes/`: the hairstyles and clothes made by the tools (cuts,
+- `web/data/hair/`, `web/data/clothes/`, `web/data/region_items/`: the hairstyles and clothes made by the tools (cuts,
   combos, hats without hair, generated hairstyles, new garments; about 240 MB), copied by
   `tools/build_app.py` and served by the app's server (`sw.js` lets them through). They are not in
   git: the release build (`.github/workflows/release.yml`) downloads them from the GitHub release
