@@ -12,7 +12,7 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { procItems, buildProc, jewelTexture, EARS } from './extras.js?v=72';
 import { decalUniforms, decalVertex, decalFragHead, decalFrag, marks, placeMarks, marksPanel, tattooPanel, makeup, makeupPanel, MAKEUP, faceMotion } from './marks.js?v=17';
 import { body, BODY_ZERO, bodySliders, bodyIsDefault, makeRig, applyBody, bodyRestore, bodyStretch, disposeBody } from './body.js?v=20';
-import { createWorld } from './world.js?v=7';
+import { createWorld } from './world.js?v=8';
 import { exportModel, EXPORT_KINDS } from './export.js?v=8';
 import { EYES as IRIS_SHAPES, IRIS_STYLES, ART_SIZE, drawIrisLayers, IRIS_GLSL, irisThumb } from './irises.js?v=11';
 import { parseAnimGlb } from './animglb.js?v=1';
@@ -760,6 +760,10 @@ function sweepCaches() {
   const anims = glb.filter(([k]) => /\.anim\.glb$/i.test(k));
   const models = glb.filter(([k]) => !/\.anim\.glb$/i.test(k));
   anims.slice(0, Math.max(0, anims.length - CACHE_MAX.anim)).forEach(([k]) => gltfCache.delete(k));
+  // the animation set of a hairstyle's owner (20-60 MB) goes with the last hairstyle that needs it
+  const owners = new Set();
+  for (const e of Object.values(state.equipped)) for (const mesh of e.meshes || []) if (mesh.userData.ownerAnim) owners.add(mesh.userData.ownerAnim.owner);
+  for (const k of [...ownerClips.keys()]) if (!owners.has(k)) ownerClips.delete(k);
   models.forEach(([k, p], i) => {
     freeGltf(p.gltf, used);
     if (i < models.length - CACHE_MAX.glb) gltfCache.delete(k);
@@ -2691,8 +2695,9 @@ const ownerClips = new Map(); // owner folder -> Promise<Map(clip name -> clip)>
 function ownerClipsOf(owner) {
   if (!ownerClips.has(owner)) {
     const oc = manifest.characters.find((c) => c.folder === owner);
-    ownerClips.set(owner, oc?.animations ? loadGLB(oc.animations).then((g) => new Map(g.animations.map((c) => [c.name, c]))) : Promise.resolve(new Map()));
-    ownerClips.get(owner).then((m) => { ownerClips.set(owner, m); });
+    const p = oc?.animations ? loadGLB(oc.animations).then((g) => new Map(g.animations.map((c) => [c.name, c]))) : Promise.resolve(new Map());
+    ownerClips.set(owner, p);
+    p.then((m) => { if (ownerClips.get(owner) === p) ownerClips.set(owner, m); });
   }
   const m = ownerClips.get(owner);
   return m instanceof Map ? m : null; // still loading
@@ -3421,9 +3426,18 @@ function bodyPanel() {
   return panel;
 }
 
+const oldPieces = []; // pieces of the characters left, freed after the next one is drawn
 async function loadCharacter(char) {
   status('Chargement de ' + shortName(char) + '…');
-  if (state) { state.mixer?.stopAllAction(); state.root.parent.removeFromParent(); }
+  if (state) {
+    state.mixer?.stopAllAction();
+    state.root.parent.removeFromParent();
+    // the previous character's pieces: materials, bone textures of their skeletons, own geometry
+    // copies (bust, hair under a hat); without this every change of character kept ~20 on the GPU.
+    // Freed once the new character is drawn: three.js drops a shader program with its last
+    // material, and the new pieces would compile the same programs again (0.1 s, software GL)
+    oldPieces.push(...Object.values(state.base), ...Object.values(state.equipped));
+  }
   const gltf = await loadGLB(char.skeleton);
   const root = gltf.scene.clone(true);
   const bones = new Map();
@@ -3455,6 +3469,8 @@ async function loadCharacter(char) {
   loadAnimations(char).catch(fail);
   blinkLoad(char.folder);
   updateIrisArt();
+  const gone = oldPieces.splice(0);
+  setTimeout(() => gone.forEach(disposePiece), 1500);
 }
 
 // quiet: the caller updates the body and the visibility afterwards (refitProc)
@@ -3474,7 +3490,7 @@ async function equip(slot, item, refit = true, quiet = false) {
       // the item plus its companion pieces (e.g. gloves + *_SUB_AM arm piece)
       const parts = await Promise.all([item, ...(item.subs || [])].map(loadPiece));
       const meshes = parts.flat();
-      if (state.char !== char) return meshes.forEach((m) => { m.removeFromParent(); m.userData.extraBones?.forEach((b) => b.removeFromParent()); });
+      if (state.char !== char) return disposePiece({ item, meshes });
       state.equipped[slot] = { item, meshes };
       if (item.combo) setHairMatch();
     }

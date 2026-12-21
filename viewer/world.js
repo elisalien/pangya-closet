@@ -329,6 +329,7 @@ export function createWorld(ctx) {
     actor.owned.geometries.forEach((g) => g.dispose());
     actor.owned.materials.forEach((m) => m.dispose());
     actor.owned.textures.forEach((t) => t.dispose());
+    actor.group.traverse((o) => o.isSkinnedMesh && o.skeleton?.dispose()); // bone textures
     if (selected === actor) select(actors[Math.min(i, actors.length - 1)] || null);
     refit();
     save();
