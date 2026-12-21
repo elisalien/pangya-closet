@@ -1,6 +1,6 @@
 // Window chrome of the desktop app, added to every page by preload.js (the window has no Windows
 // title bar): drag grip, settings, minimize, maximize, close; plus the optional kawaii Y2K
-// pixel-art cursors and the sparkles that fall from the cursor, and the update card (a new
+// round pastel cursors and the sparkles that fall from the cursor, and the update card (a new
 // version on GitHub: install it from the app). Settings kept in localStorage.
 (() => {
   'use strict';
@@ -25,7 +25,9 @@
   }
 
   // ---------- styles ----------
-  const cur = (n, x, y, fb) => `url("/cursors/${n}.png") ${x} ${y}, ${fb}`;
+  // Hotspots: HOT in tools/build_cursors.py. Plain url() first (fallback), then image-set() with the @2x file for HiDPI.
+  const cur = (n, x, y, fb, imp = '') => `cursor: url("/cursors/${n}.png") ${x} ${y}, ${fb}${imp}; ` +
+    `cursor: image-set(url("/cursors/${n}.png") 1x, url("/cursors/${n}@2x.png") 2x) ${x} ${y}, ${fb}${imp};`;
   const css = `
   #cc-drag { position: fixed; inset: 0 0 auto 0; height: 10px; z-index: 2147483000; -webkit-app-region: drag; }
   #cc-bar { position: fixed; top: 12px; right: 14px; z-index: 2147483001; display: flex; align-items: center; gap: 2px; padding: 4px;
@@ -57,13 +59,13 @@
   #cc-menu input:checked + span + .cc-sw::after { transform: translateX(14px); }
   #cc-menu hr { border: 0; height: 1px; background: rgba(20,24,38,.08); margin: 6px 4px; }
   #cc-sparkles { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 2147483003; image-rendering: pixelated; }
-  html.cc-cursor, html.cc-cursor body { cursor: ${cur('arrow', 0, 0, 'default')}; }
+  html.cc-cursor, html.cc-cursor body { ${cur('arrow', 3, 1, 'default')} }
   html.cc-cursor :is(a, button, label, select, summary, [role=button], [role=tab], [onclick], input[type=checkbox], input[type=radio],
-    input[type=range], input[type=color], input[type=file], .btn, .chip, .item, .swatch, li[data-id], [data-slot]) { cursor: ${cur('pointer', 10, 0, 'pointer')} !important; }
-  html.cc-cursor :is(input:not([type]), input[type=text], input[type=search], input[type=number], textarea, [contenteditable=true]) { cursor: ${cur('text', 15, 16, 'text')} !important; }
-  html.cc-cursor canvas { cursor: ${cur('grab', 16, 16, 'grab')} !important; }
-  html.cc-cursor canvas:active { cursor: ${cur('grabbing', 16, 16, 'grabbing')} !important; }
-  html.cc-cursor.cc-busy, html.cc-cursor.cc-busy * { cursor: ${cur('wait', 0, 0, 'progress')} !important; }
+    input[type=range], input[type=color], input[type=file], .btn, .chip, .item, .swatch, li[data-id], [data-slot]) { ${cur('pointer', 13, 1, 'pointer', ' !important')} }
+  html.cc-cursor :is(input:not([type]), input[type=text], input[type=search], input[type=number], textarea, [contenteditable=true]) { ${cur('text', 16, 16, 'text', ' !important')} }
+  html.cc-cursor canvas { ${cur('grab', 16, 16, 'grab', ' !important')} }
+  html.cc-cursor canvas:active { ${cur('grabbing', 16, 16, 'grabbing', ' !important')} }
+  html.cc-cursor.cc-busy, html.cc-cursor.cc-busy * { ${cur('wait', 3, 1, 'progress', ' !important')} }
   #cc-up { position: fixed; right: 18px; bottom: 18px; z-index: 2147483002; width: 320px; padding: 16px 16px 14px; border-radius: 18px;
     background: rgba(255,255,255,.92); border: 1px solid #fff; box-shadow: 0 16px 44px rgba(18,22,40,.2); backdrop-filter: blur(18px);
     font: 500 13px Inter, "Segoe UI", system-ui, sans-serif; color: #141826; }
@@ -86,7 +88,7 @@
   #cc-up .cc-up-row button.cc-up-link.cc-up-dim { color: #8a90a2; }
   #cc-up .cc-up-bar { height: 8px; margin-top: 12px; border-radius: 99px; background: #e6e8f0; overflow: hidden; }
   #cc-up .cc-up-bar i { display: block; height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, #b9a8ff, #ffb3d1); transition: width .2s; }
-  html.cc-cursor :disabled { cursor: ${cur('arrow', 0, 0, 'default')} !important; }`;
+  html.cc-cursor :disabled { ${cur('arrow', 3, 1, 'default', ' !important')} }`;
 
   const icon = {
     grip: '<svg viewBox="0 0 24 24" style="stroke-width:2.6"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/></svg>',
@@ -114,7 +116,7 @@
       </div>
       <div id="cc-menu" hidden>
         <h3>Réglages</h3>
-        <label><input type="checkbox" id="cc-o-cursor"><span>Curseurs kawaii<small>Pixel art pastel façon web 2000</small></span><i class="cc-sw"></i></label>
+        <label><input type="checkbox" id="cc-o-cursor"><span>Curseurs kawaii<small>Pastel tout ronds façon web 2000</small></span><i class="cc-sw"></i></label>
         <label><input type="checkbox" id="cc-o-sparkles"><span>Paillettes du curseur<small>Des étoiles tombent quand il bouge</small></span><i class="cc-sw"></i></label>
         <hr>
         <label><input type="checkbox" id="cc-o-nogpu"><span>Mode compatibilité<small>Sans accélération graphique, si l'affichage plante. Redémarre l'app.</small></span><i class="cc-sw"></i></label>
