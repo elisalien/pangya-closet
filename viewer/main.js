@@ -15,6 +15,7 @@ import { body, BODY_ZERO, bodySliders, bodyIsDefault, makeRig, applyBody, bodyRe
 import { createWorld } from './world.js?v=7';
 import { exportModel, EXPORT_KINDS } from './export.js?v=8';
 import { EYES as IRIS_SHAPES, IRIS_STYLES, ART_SIZE, drawIrisLayers, IRIS_GLSL, irisThumb } from './irises.js?v=11';
+import { parseAnimGlb } from './animglb.js?v=1';
 import { teeInit, teeItem, teeCuts, teeFind, teeWorn, teeRefresh, teePanel, teeSnapshot, teeRestore } from './tee.js?v=6';
 
 const SLOT_LABELS = {
@@ -699,9 +700,16 @@ const gltfCache = new Map(); // url -> promise of the gltf (Map order = least re
 const texCache = new Map();
 const ANISO = { light: 2, balanced: 4, quality: 8 };
 const touch = (cache, k) => { const v = cache.get(k); cache.delete(k); cache.set(k, v); return v; };
+// animation sets: read in a worker (animglb.js), GLTFLoader when the file is not the simple case
+const fetchBuffer = (u) => fetch(url(u)).then((r) => { if (!r.ok) throw new Error(r.status + ' ' + u); return r.arrayBuffer(); });
+async function loadAnimSet(u) {
+  const r = await parseAnimGlb(await fetchBuffer(u));
+  if (r?.animations) return r;
+  return gltfLoader.parseAsync(r?.fallback || await fetchBuffer(u), '');
+}
 const loadGLB = (u) => {
   if (!gltfCache.has(u)) {
-    const p = gltfLoader.loadAsync(url(u)).then((g) => { markDirty(); p.gltf = g; return g; });
+    const p = (/\.anim\.glb$/i.test(u) ? loadAnimSet(u) : gltfLoader.loadAsync(url(u))).then((g) => { markDirty(); p.gltf = g; return g; });
     p.catch(() => gltfCache.get(u) === p && gltfCache.delete(u));
     gltfCache.set(u, p);
   }
