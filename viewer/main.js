@@ -4263,10 +4263,21 @@ async function pumpThumbs() {
 }
 function ensureThumbRenderer() {
   if (thumbRenderer) return;
-  // no preserveDrawingBuffer: toDataURL runs right after the render, in the same task
+  // no preserveDrawingBuffer: the picture is read right after the render, in the same task
   thumbRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   thumbRenderer.setSize(160, 160);
   thumbRenderer.outputColorSpace = THREE.SRGBColorSpace;
+}
+// the thumbnail just drawn, as a URL. later: copied at once into a 2D canvas, then encoded off
+// the main thread into a blob URL (toDataURL encodes on the main thread: ~4 ms a thumbnail,
+// 130 ms of the start-up when the panel fills); else a data URL right away
+function thumbUrl(later) {
+  const src = thumbRenderer.domElement;
+  if (!later) return src.toDataURL('image/png');
+  const c = document.createElement('canvas');
+  c.width = src.width; c.height = src.height;
+  c.getContext('2d').drawImage(src, 0, 0);
+  return new Promise((ok) => c.toBlob((b) => ok(b ? URL.createObjectURL(b) : c.toDataURL('image/png')), 'image/png'));
 }
 // a piece drawn in the space of its head bone (-X up, +Z front), turned upright: +Y up, +Z front
 function headSpaceMeshes(gltf, folder, swap, maps, opts = {}) {
@@ -4380,14 +4391,14 @@ async function renderHeadThumb(item, S) {
   cam.lookAt(center);
   cam.near = dist / 50; cam.far = dist * 10; cam.updateProjectionMatrix();
   thumbRenderer.render(sc, cam);
-  const u = thumbRenderer.domElement.toDataURL('image/png');
+  const u = thumbUrl(true);
   meshes.forEach((m) => { m.geometry.dispose(); [].concat(m.material).forEach((x) => x.dispose()); });
   return u;
 }
 async function renderThumb(item) {
   const S = 160;
   ensureThumbRenderer();
-  if (item.proc) return renderProcThumb(item, S);
+  if (item.proc) return renderProcThumb(item, S, true);
   if (item._slot === 'hair' || item._slot === 'hat') {
     try { return await renderHeadThumb(item, S); } catch (e) { console.warn('aperçu porté impossible', item.glb, e); }
   }
@@ -4434,13 +4445,14 @@ async function renderPlainThumb(item, S) {
   cam.lookAt(center);
   cam.near = dist / 50; cam.far = dist * 10; cam.updateProjectionMatrix();
   thumbRenderer.render(sc, cam);
-  const u = thumbRenderer.domElement.toDataURL('image/png');
+  const u = thumbUrl(true);
   group.traverse((o) => { if (o.isMesh) [].concat(o.material).forEach((m) => m.dispose()); });
   return u;
 }
 
 // thumbnail of an extras.js accessory, on an average head, seen from the front
-function renderProcThumb(item, S) {
+// (later: a promise of the URL, see thumbUrl)
+function renderProcThumb(item, S, later = false) {
   const sc = new THREE.Scene();
   sc.add(new THREE.HemisphereLight(0xffffff, 0x8a90a0, 2.2));
   const sun = new THREE.DirectionalLight(0xffffff, 1.4);
@@ -4477,7 +4489,7 @@ function renderProcThumb(item, S) {
   cam.position.copy(center).add(dir.normalize().multiplyScalar(dist));
   cam.lookAt(center);
   thumbRenderer.render(sc, cam);
-  const u = thumbRenderer.domElement.toDataURL('image/png');
+  const u = thumbUrl(later);
   group.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); [].concat(o.material).forEach((m) => m.dispose()); } });
   if (head) { head.geometry.dispose(); head.material.dispose(); }
   return u;
@@ -5143,14 +5155,21 @@ function capture() {
   renderer.setPixelRatio(old * Math.max(1, Math.min(scale, gpu.maxSize / big)));
   resize();
   renderFrame();
-  const a = document.createElement('a');
-  a.download = `pangya_${state.char.folder}_${Date.now()}.png`;
-  a.href = renderer.domElement.toDataURL('image/png');
-  a.click();
+  const name = `pangya_${state.char.folder}_${Date.now()}.png`;
+  // the picture is taken now (same task as the render), the PNG is encoded off the main thread
+  // (toDataURL: 0.15 to 0.3 s of frozen page at 2x-4x, and a string of several MB)
+  renderer.domElement.toBlob((b) => {
+    if (!b) { status('Capture impossible (image trop grande pour la carte graphique)', true); return; }
+    const a = document.createElement('a');
+    a.download = name;
+    a.href = URL.createObjectURL(b);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    status('Capture enregistrée');
+  }, 'image/png');
   renderer.setPixelRatio(old);
   document.body.classList.toggle('photo', wasPhoto);
   resize();
-  status('Capture enregistrée');
 }
 
 // ---------- video export ----------
