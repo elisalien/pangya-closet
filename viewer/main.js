@@ -187,7 +187,7 @@ const world = createWorld({
   frameScene: () => { if (state) { fitRig(state.root); setView('full'); } },
 });
 
-window.__viewer = { scene, camera, controls, renderFrame, get state() { return state; }, get manifest() { return manifest; }, get blink() { return blink; }, equip: (...a) => equip(...a), loadCharacter: (c) => loadCharacter(c), headFit: (a, b) => headFit(a, b), setSkin: (h) => setSkin(h), tintFor: (k) => tintFor(k), get tints() { return tints; }, makeup, faceMotion: (eye, mouth) => { faceMotion(eye, mouth); markDirty(); }, markDirty: () => markDirty(), updateMarks: () => updateMarks(), get land() { return updateMarks.land; }, get skinTone() { return skinTone; }, get scalp() { return scalpUniforms; }, get renderer() { return renderer; }, get hairSkinK() { return hairSkinK; }, tick: (dt) => { crossfadeLoop(); bodyRestore(state.rig); state.mixer.update(dt); ownerHairPose(); bodyStretch(state.rig); }, body }; // console debugging
+window.__viewer = { scene, camera, controls, renderFrame, get state() { return state; }, get manifest() { return manifest; }, get blink() { return blink; }, equip: (...a) => equip(...a), loadCharacter: (c) => loadCharacter(c), headFit: (a, b) => headFit(a, b), setSkin: (h) => setSkin(h), tintFor: (k) => tintFor(k), get tints() { return tints; }, makeup, faceMotion: (eye, mouth) => { faceMotion(eye, mouth); markDirty(); }, markDirty: () => markDirty(), updateMarks: () => updateMarks(), get land() { return updateMarks.land; }, get skinTone() { return skinTone; }, get scalp() { return scalpUniforms; }, get renderer() { return renderer; }, sweepCaches: () => sweepCaches(), get caches() { return { gltfCache, texCache }; }, get hairSkinK() { return hairSkinK; }, tick: (dt) => { crossfadeLoop(); bodyRestore(state.rig); state.mixer.update(dt); ownerHairPose(); bodyStretch(state.rig); }, body }; // console debugging
 
 // ---------- post-processing (photo effects) ----------
 const composer = new EffectComposer(renderer);
@@ -695,27 +695,82 @@ function applyBackground() {
 // ---------- loaders / caches ----------
 const gltfLoader = new GLTFLoader();
 const texLoaders = { tga: new TGALoader(), dds: new DDSLoader(), def: new THREE.TextureLoader() };
-const gltfCache = new Map();
+const gltfCache = new Map(); // url -> promise of the gltf (Map order = least recently used first)
 const texCache = new Map();
 const ANISO = { light: 2, balanced: 4, quality: 8 };
+const touch = (cache, k) => { const v = cache.get(k); cache.delete(k); cache.set(k, v); return v; };
 const loadGLB = (u) => {
-  if (!gltfCache.has(u)) gltfCache.set(u, gltfLoader.loadAsync(url(u)).then((g) => { markDirty(); return g; }));
-  return gltfCache.get(u);
+  if (!gltfCache.has(u)) {
+    const p = gltfLoader.loadAsync(url(u)).then((g) => { markDirty(); p.gltf = g; return g; });
+    p.catch(() => gltfCache.get(u) === p && gltfCache.delete(u));
+    gltfCache.set(u, p);
+  }
+  return touch(gltfCache, u);
 };
+
+// Models and textures stay cached for the next outfit change, but not for the whole session:
+// every minute, the least recently used ones that nothing in the scene shows any more are freed
+// (GPU memory; three.js uploads them again if they come back), above a count they leave the
+// cache (memory; loaded again from the service worker). Animation sets weigh 20-50 MB each.
+const CACHE_MAX = { tex: 300, glb: 150, anim: 4 };
+function inScene() {
+  const used = new Set();
+  const take = (v) => { if (v?.isTexture || v?.isBufferGeometry) used.add(v); };
+  scene.traverse((o) => {
+    take(o.geometry);
+    for (const m of [o.material].flat()) {
+      if (!m) continue;
+      for (const v of Object.values(m)) take(v);
+      for (const u of Object.values(m.uniforms || {})) take(u.value);
+      // shader textures are kept in userData (irisTex, nailTex, tightsU.map.value...)
+      for (const v of Object.values(m.userData || {})) {
+        take(v); take(v?.value);
+        if (v && typeof v === 'object') for (const w of Object.values(v)) { take(w); take(w?.value); }
+      }
+    }
+  });
+  return used;
+}
+function freeGltf(g, used) {
+  g.scene?.traverse((o) => {
+    if (o.geometry && !used.has(o.geometry)) o.geometry.dispose();
+    for (const m of [o.material].flat()) for (const v of Object.values(m || {})) if (v?.isTexture && !used.has(v)) v.dispose();
+  });
+}
+function sweepCaches() {
+  if (!state || pendingEquips) return;
+  const used = inScene();
+  const keep = new Set([state.char.skeleton, state.char.animations]);
+  // textures: oldest first; the last CACHE_MAX.tex stay in the cache, GPU copies of the others go
+  const tex = [...texCache.entries()];
+  tex.forEach(([k, t], i) => {
+    if (used.has(t)) return;
+    t.dispose();
+    if (i < tex.length - CACHE_MAX.tex) texCache.delete(k);
+  });
+  const glb = [...gltfCache.entries()].filter(([k, p]) => p.gltf && !keep.has(k));
+  const anims = glb.filter(([k]) => /\.anim\.glb$/i.test(k));
+  const models = glb.filter(([k]) => !/\.anim\.glb$/i.test(k));
+  anims.slice(0, Math.max(0, anims.length - CACHE_MAX.anim)).forEach(([k]) => gltfCache.delete(k));
+  models.forEach(([k, p], i) => {
+    freeGltf(p.gltf, used);
+    if (i < models.length - CACHE_MAX.glb) gltfCache.delete(k);
+  });
+}
+setInterval(sweepCaches, 60000);
 
 function loadTexture(path) {
   if (!path) return null;
-  if (!texCache.has(path)) {
-    const ext = path.split('.').pop().toLowerCase();
-    const loader = texLoaders[ext] || texLoaders.def;
-    const tex = loader.load(url(path), () => markDirty(), undefined, () => console.warn('texture manquante', path));
-    tex.flipY = false; // PangYa UVs use a top-left origin, like glTF
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = ANISO[perf.name];
-    texCache.set(path, tex);
-  }
-  return texCache.get(path);
+  if (texCache.has(path)) return touch(texCache, path);
+  const ext = path.split('.').pop().toLowerCase();
+  const loader = texLoaders[ext] || texLoaders.def;
+  const tex = loader.load(url(path), () => markDirty(), undefined, () => console.warn('texture manquante', path));
+  tex.flipY = false; // PangYa UVs use a top-left origin, like glTF
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = ANISO[perf.name];
+  texCache.set(path, tex);
+  return tex;
 }
 
 // texture name in a model or in Part.iff -> [file, mask]
@@ -1064,6 +1119,7 @@ function addTint(material, key, iris, nail) {
   material.userData.eye = !!iris;
   material.userData.irisTex = iris || null;
   material.userData.nail = !!nail;
+  material.userData.nailTex = nail || null; // seen by sweepCaches
   // pieces of another character's hair (combos): recoloured to the wearer's own hair colour
   // (uMatch, alpha = on) unless the hair tint is set
   const match = key === 'hair' ? material.userData.match : null;
@@ -2403,10 +2459,13 @@ function applyAdjust(slot) {
 }
 // hair or face changed: rebuild the accessories so they sit on the new shape
 async function refitProc() {
+  let n = 0;
   for (const slot of PROC_SLOTS) {
     const e = state.equipped[slot];
-    if (e) await equip(slot, e.item, false);
+    if (e) { await equip(slot, e.item, false, true); n++; }
   }
+  // one body and visibility update for all the refitted pieces
+  if (n) { if (!body.bust) updateBody(); refreshVisibility(); }
 }
 
 // ---------- character state ----------
@@ -3390,7 +3449,8 @@ async function loadCharacter(char) {
   updateIrisArt();
 }
 
-async function equip(slot, item, refit = true) {
+// quiet: the caller updates the body and the visibility afterwards (refitProc)
+async function equip(slot, item, refit = true, quiet = false) {
   pendingEquips++;
   try {
     const prev = state.equipped[slot];
@@ -3411,8 +3471,11 @@ async function equip(slot, item, refit = true) {
       if (item.combo) setHairMatch();
     }
     if (slot === 'top') teeWorn(state.equipped.top?.item, state.equipped.top?.meshes);
-    updateBody();
-    refreshVisibility();
+    if (!quiet) {
+      // refreshVisibility updates the body itself when the bust follows the clothes
+      if (!body.bust) updateBody();
+      refreshVisibility();
+    }
     if (refit && ['hair', 'face', 'hat', 'top', 'gloves'].includes(slot)) await refitProc();
     if (slot === 'face' || slot === 'hair') updateMarks();
   } finally {
@@ -3594,8 +3657,7 @@ function playClip(i) {
 
 // restore the bind pose stored in the skeleton glb
 function resetPose() {
-  const src = gltfCache.get(state.char.skeleton);
-  src.then((g) => {
+  loadGLB(state.char.skeleton).then((g) => {
     g.scene.traverse((o) => {
       const b = state.bones.get(o.name);
       if (b && b !== o) { b.position.copy(o.position); b.quaternion.copy(o.quaternion); b.scale.copy(o.scale); }

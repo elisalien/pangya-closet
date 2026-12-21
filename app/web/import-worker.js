@@ -47,8 +47,15 @@ onmessage = async (e) => {
 
 async function run(files) {
   const root = await navigator.storage.getDirectory();
-  await root.removeEntry('index.json').catch(() => {});
-  for await (const name of root.keys()) if (/^store.*\.bin$|^pak\.tmp$/.test(name)) await root.removeEntry(name).catch(() => {});
+  // the current import stays usable until the new one is complete: only leftovers of failed imports go now
+  let current = null;
+  try { current = JSON.parse(await (await (await root.getFileHandle('index.json')).getFile()).text()).store || 'store.bin'; } catch (e) { /* none */ }
+  const leftovers = async (keep) => {
+    const names = [];
+    for await (const name of root.keys()) if (/^store.*\.bin$|^pak\.tmp$/.test(name) && name !== keep) names.push(name);
+    for (const name of names) await root.removeEntry(name).catch(() => {});
+  };
+  await leftovers(current);
   let storeName = `store-${Date.now()}.bin`;
   let store = await (await root.getFileHandle(storeName, { create: true })).createSyncAccessHandle();
   let pos = 0;
@@ -204,10 +211,12 @@ async function run(files) {
     const ih = await (await root.getFileHandle('index.json', { create: true })).createSyncAccessHandle();
     const json = new TextEncoder().encode(JSON.stringify({ version: 1, created: new Date().toISOString(), store: storeName, size: pos, files: index }));
     ih.truncate(0); ih.write(json, { at: 0 }); ih.flush(); ih.close();
+    await leftovers(storeName);
     const items = manifest.characters.reduce((t, c) => t + Object.values(c.slots).reduce((s, v) => s + v.length, 0), 0);
     post({ type: 'done', characters: manifest.characters.length, items, size: pos, skipped: stats.skipped });
   } catch (err) {
     try { store.close(); } catch (e) { /* already closed */ }
+    await leftovers(current);
     throw err;
   }
 }

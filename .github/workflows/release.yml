@@ -59,6 +59,17 @@ jobs:
         with:
           python-version: '3.12'
 
+      # hairstyles and clothes made by the tools (not in git): asset of the release "app-data",
+      # updated with tools/build_app.py --pack (see that file)
+      - name: Hairstyles and clothes
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download app-data -p app-data.zip -D "$RUNNER_TEMP"
+          python -m zipfile -e "$RUNNER_TEMP/app-data.zip" data
+          test -f data/hair/variants.json
+
       - run: npm ci
 
       # no code signing certificate: Windows unsigned, macOS signed ad hoc (mac.identity "-")

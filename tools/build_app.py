@@ -1,22 +1,67 @@
 """Copy the local viewer into the desktop app (app/web/viewer/) and merge the French names.
 
-The app holds no game asset: it downloads the PangYa client (app/main.js), imports it in its
-browser storage (app/web/import-worker.js), and app/web/sw.js serves the data to the viewer.
+The app downloads the PangYa client (app/main.js), imports it in its browser storage
+(app/web/import-worker.js), and app/web/sw.js serves the data to the viewer.
+
+The hairstyles and clothes made by the tools (data/hair, data/clothes: cuts, combos, hats
+without hair, new garments) are copied to app/web/data/ and shipped with the app; sw.js lets
+them through to the app's server. They are not in git: the CI gets them from the release
+"app-data" (asset app-data.zip, made by --pack and uploaded by hand when they change):
+    python tools/build_app.py --pack
+    gh release upload app-data app/app-data.zip --clobber
 
 Copies every file of viewer/ except manifest.json (built at import) and icon-source.png, with
 three.js from viewer/lib (works offline). index.html starts boot.js instead of main.js.
 Merges data/i18n/items_*.fr.json into app/web/i18n/.
 
-Usage: python tools/build_app.py
+Usage: python tools/build_app.py [--pack]
 """
 import json
 import os
 import re
 import shutil
+import sys
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "app", "web")
 SKIP = {"manifest.json", "icon-source.png", "index.html"}
+EXTRA = ("hair", "clothes")
+# sources of the generated hairstyles and previews: not used by the viewer
+EXTRA_SKIP = re.compile(r"(^|/)(_raw/|_apercu\.png$)")
+
+
+def extra_files():
+    for d in EXTRA:
+        top = os.path.join(ROOT, "data", d)
+        for dirpath, _, names in os.walk(top):
+            for n in names:
+                rel = os.path.relpath(os.path.join(dirpath, n), os.path.join(ROOT, "data")).replace(os.sep, "/")
+                if not EXTRA_SKIP.search(rel):
+                    yield rel
+
+
+def copy_extra():
+    out = os.path.join(WEB, "data")
+    shutil.rmtree(out, ignore_errors=True)
+    if not os.path.isdir(os.path.join(ROOT, "data", "hair")):
+        print("WARNING: data/hair missing: the app will have no cut, combo or new hairstyle, nor new clothes")
+        return 0
+    n = 0
+    for rel in extra_files():
+        dst = os.path.join(out, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(os.path.join(ROOT, "data", rel), dst)
+        n += 1
+    return n
+
+
+def pack():
+    path = os.path.join(ROOT, "app", "app-data.zip")
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for rel in extra_files():
+            z.write(os.path.join(ROOT, "data", rel), rel)
+    print("%s: %.0f MB" % (path, os.path.getsize(path) / 1e6))
 
 
 def main():
@@ -61,8 +106,9 @@ def main():
             items.update(json.load(open(os.path.join(i18n, fn), encoding="utf-8")))
     json.dump(items, open(os.path.join(out, "items.fr.json"), "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
     shutil.copyfile(os.path.join(i18n, "motions.fr.json"), os.path.join(out, "motions.fr.json"))
-    print("app/web ready: viewer v%s, %d French item names" % (version, len(items)))
+    extra = copy_extra()
+    print("app/web ready: viewer v%s, %d French item names, %d hair/clothes files" % (version, len(items), extra))
 
 
 if __name__ == "__main__":
-    main()
+    pack() if "--pack" in sys.argv else main()

@@ -231,8 +231,8 @@ powershell -ExecutionPolicy Bypass -File tools\install_shortcut.ps1
    python -I tools\hair_combos.py viewer\manifest.json
    ```
 
-   This writes `data/hair/combo/` and `data/hair/combos.json` (game assets: not copied to the
-   desktop app, which lists no combo).
+   This writes `data/hair/combo/` and `data/hair/combos.json` (copied to the desktop app with the
+   rest of `data/hair/` and `data/clothes/`, see "Desktop app").
 
    Hats and hair accessories without the copy of the default hair most of them carry (the
    game models a cap, a crown or a fox mask with the character's default hair inside, often
@@ -310,7 +310,7 @@ Saved looks (the "Looks" tab) are kept in the browser's localStorage: character,
 
 ## Desktop app (`app/`)
 
-Installable Windows and macOS app (Electron) that holds no game file. At first launch it offers to download
+Installable Windows, macOS and Linux app (Electron). At first launch it offers to download
 the client, `PangYa_Client_JP_987.zip` (3.63 GB), from the Pangya Inventory share
 (https://inventory.pangya.golf/s/WpHkxgfCmEKR7pX?dir=/Clients/JP), then imports it.
 
@@ -338,6 +338,16 @@ the client, `PangYa_Client_JP_987.zip` (3.63 GB), from the Pangya Inventory shar
 - `web/viewer/`: copy of `viewer/` made by `tools/build_app.py` (three.js from `viewer/lib`, so the
   Closet works offline; `boot.js` starts the service worker first). Run it after any change to the
   viewer (`npm start` and `npm run dist` run it too).
+- `web/data/hair/`, `web/data/clothes/`: the hairstyles and clothes made by the tools (cuts,
+  combos, hats without hair, generated hairstyles, new garments; about 240 MB), copied by
+  `tools/build_app.py` and served by the app's server (`sw.js` lets them through). They are not in
+  git: the release build (`.github/workflows/release.yml`) downloads them from the GitHub release
+  `app-data`. After regenerating them, update that release:
+
+  ```powershell
+  python tools\build_app.py --pack
+  gh release upload app-data app\app-data.zip --clobber
+  ```
 
 ```powershell
 cd app; npm install

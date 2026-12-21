@@ -1,5 +1,5 @@
 // Service worker: serves the imported client data from the browser storage (OPFS) under data/ and
-// viewer/manifest.json, and converts models (.pet/.mpet/.bpet -> .glb) and animations (.apet) on request.
+// viewer/manifest.json (except data/hair and data/clothes, files of the app), and converts models (.pet/.mpet/.bpet -> .glb) and animations (.apet) on request.
 importScripts('lib/inflate.js', 'lib/archive.js', 'lib/convert.js');
 
 const TYPES = { glb: 'model/gltf-binary', json: 'application/json', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
@@ -33,6 +33,8 @@ self.addEventListener('fetch', (e) => {
   if (!u.pathname.startsWith(scope)) return;
   let rel;
   try { rel = decodeURIComponent(u.pathname.slice(scope.length)).toLowerCase(); } catch (err) { return; }
+  // data/hair and data/clothes ship with the app: the server answers them
+  if (/^data\/(hair|clothes)\//.test(rel)) return;
   if (rel === 'viewer/manifest.json' || rel.startsWith('data/')) e.respondWith(serve(rel));
 });
 

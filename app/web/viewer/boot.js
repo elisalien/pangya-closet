@@ -1,6 +1,6 @@
 // Makes sure the service worker serves the imported data before the viewer starts.
 // No imported client -> back to the import page.
-const MAIN = './main.js?v=137';
+const MAIN = './main.js?v=138';
 
 async function boot() {
   if (!('serviceWorker' in navigator)) throw new Error('service workers indisponibles');
@@ -12,8 +12,15 @@ async function boot() {
       navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true });
       setTimeout(resolve, 3000);
     });
-    if (!navigator.serviceWorker.controller) { location.reload(); return; }
+    if (!navigator.serviceWorker.controller) {
+      // one reload at most: a worker that never takes control would reload forever
+      if (sessionStorage.getItem('sw-reload')) throw new Error('le service worker ne prend pas la main (recharge la page)');
+      sessionStorage.setItem('sw-reload', '1');
+      location.reload();
+      return;
+    }
   }
+  sessionStorage.removeItem('sw-reload');
   const r = await fetch('manifest.json', { method: 'HEAD', cache: 'no-store' });
   if (!r.ok) { location.replace('../'); return; }
   await import(MAIN);

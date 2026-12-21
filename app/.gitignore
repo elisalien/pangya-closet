@@ -3,3 +3,5 @@ dist/
 web/viewer/*
 !web/viewer/boot.js
 web/i18n/items.fr.json
+web/data/
+app-data.zip
