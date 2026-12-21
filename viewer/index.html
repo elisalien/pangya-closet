@@ -39,6 +39,7 @@
   <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z"/></symbol>
   <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></symbol>
+  <symbol id="i-eraser" viewBox="0 0 24 24"><path d="m7 21-4-4a1.5 1.5 0 0 1 0-2.1L13.9 4a1.5 1.5 0 0 1 2.1 0l5 5a1.5 1.5 0 0 1 0 2.1L11 21Z"/><path d="M7 21h14M9 10l6 6"/></symbol>
   <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/></symbol>
   <symbol id="i-head" viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 1 14 0v3a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3Z"/><path d="M5 11c3 0 6-2 7-5 1 3 4 5 7 5"/></symbol>
   <symbol id="i-face" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="10.5" r=".8"/><circle cx="15" cy="10.5" r=".8"/><path d="M9 15c1.6 1.4 4.4 1.4 6 0"/></symbol>
@@ -66,6 +67,7 @@
     <span class="sep"></span>
     <button id="random" class="icon" title="Look aléatoire : pièces, couleurs, accessoires, maquillage, silhouette (les pièces verrouillées restent)" aria-label="Look aléatoire"><svg><use href="#i-shuffle"/></svg></button>
     <button id="reset" class="icon" title="Tenue de base (les pièces verrouillées restent)" aria-label="Tenue de base"><svg><use href="#i-refresh"/></svg></button>
+    <button id="reset-all" class="icon" title="Remise à zéro : perso d'origine, sans pièces, couleurs, maquillage, marques ni silhouette (Ctrl+Z pour revenir)" aria-label="Remise à zéro"><svg><use href="#i-eraser"/></svg></button>
   </div>
   <div class="glass tools" role="toolbar" aria-label="Vue">
     <input id="view" type="hidden" value="full">
@@ -262,6 +264,6 @@
   <button id="photo-shot" class="pill accent"><svg><use href="#i-camera"/></svg>Capture</button>
   <button id="photo-exit" class="pill"><svg><use href="#i-x"/></svg>Quitter</button>
 </div>
-<script type="module" src="main.js?v=147"></script>
+<script type="module" src="main.js?v=168"></script>
 </body>
 </html>

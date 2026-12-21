@@ -10,13 +10,14 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { procItems, buildProc, jewelTexture, EARS } from './extras.js?v=72';
-import { decalUniforms, decalVertex, decalFragHead, decalFrag, marks, placeMarks, marksPanel, tattooPanel, makeup, makeupPanel, MAKEUP, faceMotion } from './marks.js?v=17';
-import { body, BODY_ZERO, bodySliders, bodyIsDefault, makeRig, applyBody, bodyRestore, bodyStretch, disposeBody } from './body.js?v=20';
+import { decalUniforms, decalVertex, decalFragHead, decalFrag, marks, placeMarks, marksPanel, tattooPanel, makeup, makeupPanel, MAKEUP, MARKS, BAND_STYLES, faceMotion } from './marks.js?v=22';
+import { TATTOOS, INKS } from './tattoos.js?v=3';
+import { body, BODY_ZERO, bodySliders, bodyIsDefault, makeRig, applyBody, bodyRestore, bodyStretch, bodyJiggle, disposeBody } from './body.js?v=21';
 import { createWorld } from './world.js?v=8';
 import { exportModel, EXPORT_KINDS } from './export.js?v=8';
-import { EYES as IRIS_SHAPES, IRIS_STYLES, ART_SIZE, drawIrisLayers, IRIS_GLSL, irisThumb } from './irises.js?v=11';
+import { EYES as IRIS_SHAPES, IRIS_STYLES, ART_SIZE, drawIrisLayers, IRIS_GLSL, irisThumb } from './irises.js?v=14';
 import { parseAnimGlb } from './animglb.js?v=1';
-import { teeInit, teeItem, teeCuts, teeFind, teeWorn, teeRefresh, teePanel, teeSnapshot, teeRestore } from './tee.js?v=6';
+import { teeInit, teeItem, teeCuts, teeFind, teeWorn, teeRefresh, teePanel, teeSnapshot, teeRestore } from './tee.js?v=7';
 
 const SLOT_LABELS = {
   hair: 'Coiffure', hat: 'Chapeau', face: 'Visage', face_acc: 'Accessoire visage', top: 'Haut',
@@ -188,7 +189,7 @@ const world = createWorld({
   frameScene: () => { if (state) { fitRig(state.root); setView('full'); } },
 });
 
-window.__viewer = { scene, camera, controls, renderFrame, get state() { return state; }, get manifest() { return manifest; }, get blink() { return blink; }, equip: (...a) => equip(...a), loadCharacter: (c) => loadCharacter(c), headFit: (a, b) => headFit(a, b), setSkin: (h) => setSkin(h), tintFor: (k) => tintFor(k), get tints() { return tints; }, makeup, faceMotion: (eye, mouth) => { faceMotion(eye, mouth); markDirty(); }, markDirty: () => markDirty(), updateMarks: () => updateMarks(), get land() { return updateMarks.land; }, get skinTone() { return skinTone; }, get scalp() { return scalpUniforms; }, get renderer() { return renderer; }, sweepCaches: () => sweepCaches(), get caches() { return { gltfCache, texCache }; }, get hairSkinK() { return hairSkinK; }, tick: (dt) => { crossfadeLoop(); bodyRestore(state.rig); state.mixer.update(dt); ownerHairPose(); bodyStretch(state.rig); }, body }; // console debugging
+window.__viewer = { scene, camera, controls, renderFrame, get state() { return state; }, get manifest() { return manifest; }, get blink() { return blink; }, equip: (...a) => equip(...a), loadCharacter: (c) => loadCharacter(c), headFit: (a, b) => headFit(a, b), setSkin: (h) => setSkin(h), tintFor: (k) => tintFor(k), get tints() { return tints; }, makeup, faceMotion: (eye, mouth) => { faceMotion(eye, mouth); markDirty(); }, markDirty: () => markDirty(), updateMarks: () => updateMarks(), get land() { return updateMarks.land; }, get skinTone() { return skinTone; }, get scalp() { return scalpUniforms; }, get renderer() { return renderer; }, sweepCaches: () => sweepCaches(), get caches() { return { gltfCache, texCache }; }, get hairSkinK() { return hairSkinK; }, tick: (dt) => { crossfadeLoop(); bodyRestore(state.rig); state.mixer.update(dt); ownerHairPose(); bodyStretch(state.rig); bodyJiggle(state.rig, dt); }, body }; // console debugging
 
 // ---------- post-processing (photo effects) ----------
 const composer = new EffectComposer(renderer);
@@ -842,6 +843,11 @@ const irisStyle = {
   art: { value: null }, on: { value: 0 },
   base: { value: new THREE.Color('#58b4ff') }, baseHex: '#58b4ff', measured: '',
   accent: { value: new THREE.Color('#ffffff') }, accentAmt: { value: 0 },
+  // the drawn iris ellipses (u, v, rx, ry in UV, as drawn): the shader whitens the game iris
+  // left around them only near them (lash marks caught by the game mask stay skin)
+  ell: { value: [new THREE.Vector4(-9, -9, 1, 1), new THREE.Vector4(-9, -9, 1, 1)] },
+  // 1 while a blink has the lids down (blinkShow)
+  lid: { value: 0 },
 };
 // Skin tone: every texel close to the character's skin colour (skin textures, but also the
 // flat skin patches painted inside hair and clothing textures) is multiplied by target/ref.
@@ -966,6 +972,8 @@ function irisMask(texName, folder) {
   if (!u) return null;
   const t = loadTexture(u);
   t.colorSpace = THREE.NoColorSpace;
+  // one game texel of the mask in UV (the blink redraws the mask larger and smoothed: blinkShow)
+  t.userData.px ||= { value: 0 };
   return t;
 }
 
@@ -1037,7 +1045,19 @@ function fitIrises(shapes) {
   const g = c.getContext('2d', { willReadFrequently: true });
   g.drawImage(mask, 0, 0, S, S);
   const d = g.getImageData(0, 0, S, S).data;
-  return shapes.map(([u, v, rx, ry]) => {
+  return shapes.map(([u0, v, rx, ry]) => {
+    // across: centred in the eye opening (blue channel), a touch toward the outer corner. The
+    // game irises of several faces sit toward the nose (Spika, Nuri, Hana, Cecilia): redrawn
+    // larger and sharper, the eyes looked crossed
+    // The centre is where the opening is tallest (columns weighted by their height squared):
+    // the thin lash wings at the corners do not pull it sideways
+    let u = u0, sw = 0, su = 0;
+    for (let x = Math.max(0, Math.floor((u0 - 2.6 * rx) * S)); x < Math.min(S, (u0 + 2.6 * rx) * S); x++) {
+      let h = 0;
+      for (let y = Math.max(0, Math.floor((v - 2.5 * ry) * S)); y < Math.min(S, (v + 2.5 * ry) * S); y++) if (d[(y * S + x) * 4 + 2] >= 128) h++;
+      sw += h * h; su += h * h * (x + 0.5) / S;
+    }
+    if (sw > 0) u = su / sw;
     let y0 = 1, y1 = 0, n = 0;
     // a column band around the iris centre: the crease on the side stays out
     for (let y = Math.max(0, Math.floor((v - 2.2 * ry) * S)); y < Math.min(S, (v + 2.2 * ry) * S); y++) {
@@ -1049,7 +1069,9 @@ function fitIrises(shapes) {
     }
     if (n < 6) return [u, v, rx, ry];
     const nry = Math.max(ry, (y1 - y0) / 2 + 0.5 / S);
-    const cv = y1 + 0.5 / S - nry;
+    // a narrow eye (Max: an opening a few texels high): the iris is centred on the opening, cut
+    // above and below by the lids; hung from the bottom, only its lower rim showed
+    const cv = y1 - y0 < ry ? (y0 + y1) / 2 : y1 + 0.5 / S - nry;
     // top of the visible iris, in the ellipse's units (the art is drawn 1.1 times larger)
     return [u, cv, rx, nry, (y0 - 0.5 / S - cv) / (nry * 1.1)];
   });
@@ -1065,7 +1087,8 @@ function updateIrisArt() {
   measureIrisBase();
   if (key && key !== irisStyle.key) {
     irisStyle.key = key;
-    const S = ART_SIZE, data = drawIrisLayers(irisStyle.style, fit || shapes, S, { pupil: irisStyle.pupil, glints: irisStyle.glints });
+    const S = ART_SIZE, ells = fit || shapes, data = drawIrisLayers(irisStyle.style, ells, S, { pupil: irisStyle.pupil, glints: irisStyle.glints });
+    irisStyle.ell.value.forEach((e, k) => { const [u, v, rx, ry] = ells[Math.min(k, ells.length - 1)]; e.set(u, v, rx * 1.1, ry * 1.1); });
     // top row first, not flipped: the game textures and the masks are not either (loadTexture)
     const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
     t.magFilter = THREE.LinearFilter;
@@ -1125,8 +1148,11 @@ function updateHairSkinN() {
 function addTint(material, key, iris, nail) {
   const t = tintFor(key);
   // textures that are mostly skin (body, hands, face): looser skin test
-  const skinTex = key === 'skin' || /face|body|skin|_fc|_hn/i.test(material.userData.texName || '');
-  const faceTex = /face|_fc/i.test(material.userData.texName || ''); // the head (face model)
+  // face accessories (FC_A: masks, glasses, cheek stickers, whiskers...) are not skin: their "_FC"
+  // matched, and the face marks, makeup, skin tone and brow tint were painted over the masks
+  const faceAcc = /fc_a/i.test(material.userData.texName || '');
+  const skinTex = key === 'skin' || (!faceAcc && /face|body|skin|_fc|_hn/i.test(material.userData.texName || ''));
+  const faceTex = !faceAcc && /face|_fc/i.test(material.userData.texName || ''); // the head (face model)
   material.userData.tintKey = key;
   material.userData.eye = !!iris;
   material.userData.irisTex = iris || null;
@@ -1156,7 +1182,8 @@ function addTint(material, key, iris, nail) {
     if (oskin) sh.uniforms.uOwnerSkin = oskin;
     if (key === 'hair') Object.assign(sh.uniforms, { uHairSkinN: hairSkinN, uHairSkinK: hairSkinK, uFaceRef: skinTone.faceRef });
     sh.uniforms.uTint = t.color;
-    sh.uniforms.uTintAmt = t.amount;
+    // a printed piece (custom T-shirt, printed game top) never takes the garment tint
+    sh.uniforms.uTintAmt = { get value() { return material.userData.noTint ? 0 : t.amount.value; } };
     sh.uniforms.uTintBase = t.base;
     sh.uniforms.uSkinRef = skinTone.ref;
     sh.uniforms.uSkinTarget = skinTone.target;
@@ -1175,8 +1202,8 @@ function addTint(material, key, iris, nail) {
     let eyeCode = '';
     if (iris) {
       const [a, b] = eyeTint.sides;
-      Object.assign(sh.uniforms, { uIris: { value: iris }, uEyeA: a.color, uEyeAAmt: a.amount, uEyeB: b.color, uEyeBAmt: b.amount,
-        uIrisArt: irisStyle.art, uIrisOn: irisStyle.on, uIrisBase: irisStyle.base, uIrisAccent: irisStyle.accent, uIrisAccentAmt: irisStyle.accentAmt });
+      Object.assign(sh.uniforms, { uIris: { value: iris }, uIrisPx: iris.userData.px, uEyeA: a.color, uEyeAAmt: a.amount, uEyeB: b.color, uEyeBAmt: b.amount,
+        uIrisArt: irisStyle.art, uIrisOn: irisStyle.on, uIrisEll: irisStyle.ell, uIrisLid: irisStyle.lid, uIrisBase: irisStyle.base, uIrisAccent: irisStyle.accent, uIrisAccentAmt: irisStyle.accentAmt });
       sh.vertexShader = 'varying float vSideX;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSideX = position.x;');
       eyeCode = `
       #ifdef USE_MAP
@@ -1194,15 +1221,21 @@ function addTint(material, key, iris, nail) {
         // the game iris' coloured rim runs a texel or two past the mask (Hana's green ring under
         // the iris): just outside it, saturated texels that are not skin-coloured are iris too
         {
-          vec2 ip = 1.5 / vec2(textureSize(uIris, 0));
+          vec2 ip = uIrisPx > 0.0 ? vec2(1.5 * uIrisPx) : 1.5 / vec2(textureSize(uIris, 0));
           float imD = max(max(texture2D(uIris, vMapUv + vec2(ip.x, 0.0)).r, texture2D(uIris, vMapUv - vec2(ip.x, 0.0)).r),
                           max(texture2D(uIris, vMapUv + vec2(0.0, ip.y)).r, texture2D(uIris, vMapUv - vec2(0.0, ip.y)).r));
           vec3 sc = pow(max(diffuseColor.rgb, 0.0), vec3(1.0 / 2.2));
           float mxc = max(sc.r, max(sc.g, sc.b));
           float sat = (mxc - min(sc.r, min(sc.g, sc.b))) / max(mxc, 1e-4);
           float dh = abs(mod(hueOf(sc) - hueOf(uSkinRef) + 180.0, 360.0) - 180.0);
-          ea = max(ea, max(amt, uIrisOn) * smoothstep(0.05, 0.3, imD) * smoothstep(0.15, 0.35, sat) * smoothstep(35.0, 55.0, dh));
+          // inside the eye opening only: a blink's lash line next to the iris is not iris
+          ea = max(ea, max(amt, uIrisOn) * smoothstep(0.05, 0.3, imD) * smoothstep(0.15, 0.35, sat) * smoothstep(35.0, 55.0, dh) * smoothstep(0.1, 0.4, irisTex.b));
         }
+        // with an iris style, nothing far from the drawn irises is recoloured: lash marks caught by
+        // the game mask (Spika's lower lashes) stay as they are
+        float farI = 1.0;
+        for (int k = 0; k < 2; k++) farI = min(farI, smoothstep(1.12, 1.3, length((vMapUv - uIrisEll[k].xy) / uIrisEll[k].zw)));
+        ea *= 1.0 - uIrisOn * farI;
         // Replace the iris colour: each pixel keeps its brightness relative to the iris mean
         // (green channel of the mask), so a dark brown iris takes a pale blue as well as a black one.
         // Pupils and lines stay dark, highlights stay white.
@@ -1217,16 +1250,52 @@ function addTint(material, key, iris, nail) {
         diffuseColor.rgb = mix(diffuseColor.rgb, o, ea);
         // iris style (irises.js): drawn over the game iris, inside the iris mask (so under the lids)
         if (uIrisOn > 0.0) {
-          vec4 art = texture2D(uIrisArt, vMapUv);
+          // the art is drawn at 1024 px for the whole face, the game face at 128: sampled at a
+          // coarser level and blurred over about 2.5 art texels, it is soft like the rest of the
+          // face instead of a sharp sticker on it
+          float artN = float(textureSize(uIrisArt, 0).x);
+          vec2 fw = fwidth(vMapUv) * artN;
+          float artLod = max(log2(max(max(fw.x, fw.y), 1e-6)), 1.0);
+          // five taps (a small tent blur): one coarse level alone showed the bilinear staircase
+          vec2 ao = vec2(2.5 / artN);
+          vec4 art = 0.4 * textureLod(uIrisArt, vMapUv, artLod)
+            + 0.15 * (textureLod(uIrisArt, vMapUv + ao, artLod) + textureLod(uIrisArt, vMapUv - ao, artLod)
+            + textureLod(uIrisArt, vMapUv + vec2(ao.x, -ao.y), artLod) + textureLod(uIrisArt, vMapUv + vec2(-ao.x, ao.y), artLod));
           vec3 base = tg;
           vec3 ic = irisColor(art, base, pow(uIrisAccent, vec3(1.0 / 2.2)), uIrisAccentAmt);
           // cut by the eye opening (blue channel of the mask: iris + white of the eye, which the
           // blink's lids blank too), not by the ragged game iris: a clean iris outline
           float open = smoothstep(0.25, 0.6, irisTex.b);
-          // what the drawn iris leaves of the game iris around it becomes white of the eye
-          float rest = (1.0 - art.a) * max(smoothstep(0.05, 0.4, im), ea);
+          // what the drawn iris leaves of the game iris around it becomes white of the eye: the
+          // masked iris, and in the eye opening every texel that is not already white (the game
+          // iris' dark outline and colour run past the mask by a texel: a ragged ring otherwise)
           vec3 sc0 = pow(max(diffuseColor.rgb, 0.0), vec3(1.0 / 2.2));
-          vec3 white = vec3(0.93, 0.93, 0.96) * clamp(0.75 + 0.5 * dot(sc0, vec3(0.299, 0.587, 0.114)), 0.8, 1.0);
+          float l0 = dot(sc0, vec3(0.299, 0.587, 0.114));
+          float m0 = max(sc0.r, max(sc0.g, sc0.b));
+          float notWhite = max(1.0 - smoothstep(0.55, 0.75, l0), smoothstep(0.18, 0.35, (m0 - min(sc0.r, min(sc0.g, sc0.b))) / max(m0, 1e-4)));
+          // (not above the iris centre while the lid is down: under the lid's shadow the game iris
+          // stays, recoloured; whitened, it drew a pale band under the lash line)
+          float nearK = 0.0;
+          for (int k = 0; k < 2; k++) nearK = max(nearK, (1.0 - smoothstep(1.12, 1.3, length((vMapUv - uIrisEll[k].xy) / uIrisEll[k].zw))) * step(vMapUv.y, uIrisEll[k].y));
+          float rest = (1.0 - art.a) * (1.0 - farI) * max(max(smoothstep(0.05, 0.4, im), ea), open * notWhite);
+          // the whole white of the eye is redrawn clean: the game's (128 px, grey smudges, dark
+          // specks, the iris' blurred edge) looked dirty next to the sharp drawn iris. Dark
+          // texels far from the iris (lash marks inside the opening) stay
+          rest = max(rest, (1.0 - art.a) * open * (1.0 - farI * (1.0 - smoothstep(0.35, 0.6, l0))));
+          rest *= 1.0 - uIrisLid * nearK;
+          // shaded like an anime eye white: the upper lid's shadow at the top, light below
+          float dy = 9.0, dd = 9.0;
+          for (int k = 0; k < 2; k++) {
+            vec2 q = (vMapUv - uIrisEll[k].xy) / uIrisEll[k].zw;
+            if (length(q) < dd) { dd = length(q); dy = q.y; }
+          }
+          vec3 white = mix(vec3(0.8, 0.8, 0.87), vec3(0.97, 0.97, 0.99), smoothstep(-1.1, -0.2, dy));
+          // a rounded eyeball: the white darkens toward the rim of the opening (its mean over a
+          // few game texels around), instead of a flat sticker
+          vec2 sp = vec2(2.5 * (uIrisPx > 0.0 ? uIrisPx : 1.0 / float(textureSize(uIris, 0).x)));
+          float bb = 0.25 * (texture2D(uIris, vMapUv + vec2(sp.x, 0.0)).b + texture2D(uIris, vMapUv - vec2(sp.x, 0.0)).b
+            + texture2D(uIris, vMapUv + vec2(0.0, sp.y)).b + texture2D(uIris, vMapUv - vec2(0.0, sp.y)).b);
+          white *= mix(0.8, 1.0, smoothstep(0.5, 1.0, bb));
           diffuseColor.rgb = mix(diffuseColor.rgb, pow(white, vec3(2.2)), uIrisOn * rest);
           diffuseColor.rgb = mix(diffuseColor.rgb, pow(clamp(ic, 0.0, 1.0), vec3(2.2)), uIrisOn * art.a * open);
         }
@@ -1310,8 +1379,8 @@ vec3 skinEdgeDelta(vec3 c, vec3 avgF) {
       + (oskin ? 'uniform vec4 uOwnerSkin;\n' : '')
       + (key === 'hair' ? 'uniform mat4 projectionMatrix;\nvarying vec3 vHairView;\nuniform vec3 uHairSkinN;\nuniform float uHairSkinK;\nuniform vec3 uFaceRef;\nfloat gSkinN = 0.0;\n' : '')
       + (nail ? 'uniform sampler2D uNail;\nuniform vec3 uPolish;\nuniform float uPolishAmt;\n' : '')
-      + (iris ? 'uniform sampler2D uIris;\nuniform vec3 uEyeA;\nuniform float uEyeAAmt;\nuniform vec3 uEyeB;\nuniform float uEyeBAmt;\nvarying float vSideX;\n'
-        + 'uniform sampler2D uIrisArt;\nuniform float uIrisOn;\nuniform vec3 uIrisBase;\nuniform vec3 uIrisAccent;\nuniform float uIrisAccentAmt;\n' + IRIS_GLSL : '')
+      + (iris ? 'uniform sampler2D uIris;\nuniform float uIrisPx;\nuniform vec3 uEyeA;\nuniform float uEyeAAmt;\nuniform vec3 uEyeB;\nuniform float uEyeBAmt;\nvarying float vSideX;\n'
+        + 'uniform sampler2D uIrisArt;\nuniform float uIrisOn;\nuniform vec4 uIrisEll[2];\nuniform float uIrisLid;\nuniform vec3 uIrisBase;\nuniform vec3 uIrisAccent;\nuniform float uIrisAccentAmt;\n' + IRIS_GLSL : '')
       + decalFragHead
       + sh.fragmentShader.replace(
         '#include <map_fragment>',
@@ -1371,6 +1440,16 @@ vec3 skinEdgeDelta(vec3 c, vec3 avgF) {
           // its strands and bands were taken for skin)
           hairSkin = t * smoothstep(0.06, 0.09, length(hs)) * (1.0 - smoothstep(0.025, 0.045, off))
             * smoothstep(0.25, 0.5, lr) * (1.0 - smoothstep(1.3, 1.5, lr));
+          // and only next to a skin area: on the blurred texture (mip ~1/32 of its width) the
+          // texel still leans to the skin. Pale strands and wide highlights of a pink hair
+          // (Lucia) sit on the same hair -> skin line but inside the hair: kept as skin, they
+          // showed as pink blotches through any hair tint
+          {
+            float lodB = max(log2(float(textureSize(map, 0).x)) - 4.0, 0.0);
+            vec3 sb = pow(max(textureLod(map, vMapUv, lodB).rgb, 0.0), vec3(1.0 / 2.2));
+            vec3 cb = sb / max(sb.r + sb.g + sb.b, 1e-4);
+            hairSkin *= smoothstep(0.3, 0.55, dot(cb - ch, hs) / max(dot(hs, hs), 1e-5));
+          }
           sw = max(sw, hairSkin);
         }
         #endif` : ''}
@@ -1408,10 +1487,12 @@ vec3 skinEdgeDelta(vec3 c, vec3 avgF) {
             / max(mix(dot(avg, vec3(0.299, 0.587, 0.114)), dot(refT, vec3(0.299, 0.587, 0.114)), hairSkin), 0.05);
           // the texture is white (or grey) outside the strands, behind the alpha mask: at the
           // cut-out edge those texels leak in and turned into a white rim (Kaz's nape and
-          // sideburns). Near the edge of the mask the strand keeps the average brightness, and
-          // highlights are capped so a stray background texel is never pure white.
+          // sideburns). Near the edge of the mask the strand is never brighter than the average,
+          // and highlights are capped so a stray background texel is never pure white. Only
+          // capped, not set to the average: the dark outline painted along each strand stays
+          // dark (raised to the average, it drew a pale rim around every strand over the skin).
           #ifdef USE_ALPHAMAP
-          rel = mix(1.0, rel, smoothstep(0.6, 0.95, texture2D(alphaMap, vAlphaMapUv).g));
+          rel = min(rel, mix(1.0, rel, smoothstep(0.6, 0.95, texture2D(alphaMap, vAlphaMapUv).g)));
           #endif
           // pieces of another hairstyle: light texels bleeding in at the edges of the texture's
           // islands would draw a pale grid once recoloured (the afro), so highlights stay low
@@ -1544,7 +1625,7 @@ vec3 skinEdgeDelta(vec3 c, vec3 avgF) {
             vec3 hcS = pow(mix(uScalpCol.rgb, uScalpTint, uScalpTintAmt), vec3(1.0 / 2.2)); // hair colour as seen (sRGB)
             diffuseColor.rgb = mix(diffuseColor.rgb, pow(clamp(hcS * 0.78 * shadeS, 0.0, 1.0), vec3(2.2)), ws * uScalpCol.w);
           }
-        }` : ''}${decalFrag(skinTex, skinTex, !!iris)}
+        }` : ''}${faceAcc ? '' : decalFrag(skinTex, skinTex, !!iris)}
       }` + eyeCode + (nail ? `
       #ifdef USE_MAP
       {
@@ -1565,7 +1646,7 @@ vec3 skinEdgeDelta(vec3 c, vec3 avgF) {
     if (key === 'hair') sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>',
       '#include <normal_fragment_maps>\n  normal = normalize(mix(normal, uHairSkinN, gSkinN * uHairSkinK));');
   };
-  material.customProgramCacheKey = () => (iris ? 'tint-eye' : 'tint') + (skinTex ? '-skin' : '') + (nail ? '-nail' : '') + (key === 'hair' ? '-hair' : !skinTex ? '-cloth' : '') + (match ? '-match' : '') + (tightsTex ? '-tights' : '') + (!tightsTex && key !== 'hair' && material.userData.tightsXfer ? '-xfer' : '') + (faceTex ? '-face' : '') + (oskin ? '-oskin' : '');
+  material.customProgramCacheKey = () => (iris ? 'tint-eye' : 'tint') + (skinTex ? '-skin' : '') + (nail ? '-nail' : '') + (key === 'hair' ? '-hair' : !skinTex ? '-cloth' : '') + (match ? '-match' : '') + (tightsTex ? '-tights' : '') + (!tightsTex && key !== 'hair' && material.userData.tightsXfer ? '-xfer' : '') + (faceTex ? '-face' : '') + (oskin ? '-oskin' : '') + (faceAcc ? '-facc' : '');
 }
 
 // match: { value: Vector4 } for the pieces of another hairstyle (combos), see addTint
@@ -1625,14 +1706,16 @@ function procMaterial(spec) {
 // Vertices of the visible pieces, in the space of the head bone, as [up, side, front]
 // (Bip01_Head: -X = up, Y = side, +Z = front). Uses the current pose, so a hairstyle
 // skinned to the head gives the same result whatever the animation.
-function headVerts(entries) {
+// hidden = true: hidden pieces too (the base face under a face piece that replaces it)
+function headVerts(entries, hidden = false) {
   const head = state.bones.get('Bip01_Head');
   if (!head) return [];
   state.root.updateMatrixWorld(true);
   const inv = head.matrixWorld.clone().invert();
   const v = new THREE.Vector3(), out = [];
   for (const e of entries) for (const m of e?.meshes || []) {
-    if (!m.isSkinnedMesh || !m.visible) continue;
+    if (!m.isSkinnedMesh || !m.visible && !hidden) continue;
+    if (!m.visible) m.skeleton.update(); // not drawn: its bone matrices are not kept up to date
     const n = m.geometry.attributes.position.count;
     const step = Math.max(1, Math.floor(n / 5000));
     for (let i = 0; i < n; i += step) {
@@ -1644,14 +1727,15 @@ function headVerts(entries) {
   return out;
 }
 // the visible pieces' triangles as one mesh in head-bone space, laid out as (side, up, front)
-function headShell(entries) {
+function headShell(entries, hidden = false) {
   const head = state.bones.get('Bip01_Head');
   state.root.updateMatrixWorld(true);
   const inv = head.matrixWorld.clone().invert();
   const v = new THREE.Vector3(), pos = [];
   for (const e of entries) for (const m of e?.meshes || []) {
     // skinned game pieces, and plain meshes on the head bone
-    if (!m.visible || !(m.isSkinnedMesh || m.userData.part)) continue;
+    if (!m.visible && !hidden || !(m.isSkinnedMesh || m.userData.part)) continue;
+    if (!m.visible && m.isSkinnedMesh) m.skeleton.update();
     const g = m.geometry, n = g.attributes.position.count;
     const p = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
@@ -1744,6 +1828,22 @@ function faceEntry() {
   const own = state.base.fc, item = state.equipped.face;
   if (item && (!own || !own.meshes.some((m) => m.visible))) return item;
   return own || item;
+}
+// The accessories made here are placed on the face texture (mouth, brows) and the iris masks
+// (eyes). Right after a change of character or face piece they may still be loading: read then,
+// the mouth is only guessed and the piercings land off the lips. Wait for them (4 s at most:
+// a missing file never loads).
+function faceTexturesReady() {
+  const pending = [];
+  for (const m of faceEntry()?.meshes || []) for (const x of [].concat(m.material)) {
+    for (const t of [x?.map, x?.userData?.irisTex]) if (t && !t.image?.width) pending.push(t);
+  }
+  if (!pending.length) return Promise.resolve();
+  const t0 = performance.now();
+  return new Promise((res) => {
+    const tick = () => (pending.every((t) => t.image?.width) || performance.now() - t0 > 4000 ? res() : setTimeout(tick, 50));
+    tick();
+  });
 }
 // Makeup landmarks in bind space, read on the face texture (like piercingSpots): the top of the
 // irises, and the mouth (the band of dark or red texels with the most of them, in the middle of the
@@ -2061,7 +2161,8 @@ Object.assign(window.__viewer, { procFit: (kind) => procFit(kind), fitHairUnderH
 // the wide part at the back of the face mask (the flare alone misses the lower ear on some faces).
 // top = height of the widest part (top of the ear).
 function earVerts() {
-  const pts = headVerts([state.base.fc]);
+  // the base face, also when a face piece hides it: that piece's headphones or elf ears are not the ears
+  const pts = headVerts([state.base.fc], true);
   if (!pts.length) return null;
   const maxS = Math.max(...pts.map((p) => Math.abs(p[1])));
   const fr = pts.map((p) => p[2]), f0 = Math.min(...fr), f1 = Math.max(...fr);
@@ -2158,8 +2259,12 @@ function piercingSpots() {
   const h = heads[state.char.folder] || { top: -1.2, chin: 0.05, half: 0.75, front: 0.75 };
   const u = h.half;
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
-  const pts = headVerts([state.base.fc]);
-  const maxS = Math.max(...pts.map((q) => Math.abs(q[1])));
+  // the face on show: a face piece that replaces the base face (!FC: ears, headphones...) carries
+  // its own copy of the face, the base one is hidden and rays would find nothing
+  // the ears are read on the base face, hidden or not (see earVerts)
+  const fc = faceEntry();
+  const pts = headVerts([fc]);
+  const maxS = Math.max(...headVerts([state.base.fc], true).map((q) => Math.abs(q[1])));
   // ears: the widest part of the face model
   const ev = earVerts();
   const ear = ev?.ear || [];
@@ -2167,11 +2272,11 @@ function piercingSpots() {
   const H0 = Math.max((ev ? ev.top : lobe.up + 0.6 * u) - lobe.up, 0.35 * u);
   // the ear seen from the side: rays cast inward at a given height, swept from back to front;
   // the ear is the run of hits around the widest one
-  const shell = headShell([state.base.fc]);
+  const shell = headShell([fc]), earShell = fc === state.base.fc ? shell : headShell([state.base.fc], true);
   const ray = new THREE.Raycaster();
   const sideAt = (y, z) => {
     ray.set(V(50, y, z), V(-1, 0, 0));
-    const r = ray.intersectObject(shell, false)[0];
+    const r = ray.intersectObject(earShell, false)[0];
     return r ? r.point.x : -Infinity;
   };
   const fr = (ear.length ? ear : pts).map((q) => q[2]);
@@ -2317,6 +2422,7 @@ function piercingSpots() {
     if (id === 'industrial') s.len /= s.k;
   }
   shell.geometry.dispose();
+  if (earShell !== shell) earShell.geometry.dispose();
   piercingSpots.last = { eye, nose, mouth, chin, brow, u, lobe, H, kEar, kNose, kEye };
   return { out, u };
 }
@@ -2608,15 +2714,25 @@ async function loadPiece(item) {
     }
   }
   const extra = new Map();
+  // A few exports carry a second, parentless copy of a helper bone (L_Fix_Bone01 at the scene
+  // root next to the one under the forearm) and skin the sleeves to that copy. GLTFLoader
+  // renames it L_Fix_Bone01_1: left as is it would sit still at the bind pose (sleeves stuck
+  // straight out). Its bind matrix is the same, so it stands for the bone of that name.
+  const nameOf = (b) => {
+    if (b.parent?.isBone || !/_\d+$/.test(b.name) || state.bones.has(b.name) || ownerBones?.has(b.name)) return b.name;
+    const base = b.name.replace(/_\d+$/, '');
+    return state.bones.has(base) || ownerBones?.has(base) ? base : b.name;
+  };
   const mapBone = (b) => {
     if (!b || !b.isBone && !b.isObject3D) return state.root;
     if (extra.has(b)) return extra.get(b);
-    const own = state.bones.get(b.name);
-    if (own && (!cross || SHARED_BONE.test(b.name))) return own;
+    const name = nameOf(b);
+    const own = state.bones.get(name);
+    if (own && (!cross || SHARED_BONE.test(name))) return own;
     const copy = new THREE.Bone();
-    copy.name = cross ? b.name + '@' + item._owner : b.name;
+    copy.name = cross ? name + '@' + item._owner : name;
     extra.set(b, copy);
-    const ob = ownerBones?.get(b.name);
+    const ob = ownerBones?.get(name);
     let anc = ob?.parent;
     while (anc && !(SHARED_BONE.test(anc.name) && state.bones.has(anc.name))) anc = anc.parent;
     if (ob && anc) {
@@ -3016,6 +3132,14 @@ function refreshVisibility() {
   for (const [code, e] of Object.entries(state.base)) {
     if (!byItems.has(code)) e.item.hides.forEach((h) => mark(h, BASE_LABELS[code] || code));
   }
+  // a hairstyle worn under an item that hides the hair (wig hats, helmets, masks with their own
+  // hair): two heads of hair showed at once. The hairstyle steps aside while that item is worn.
+  const hairItem = state.equipped.hair;
+  if (hairItem && !hairItem.item.proc) {
+    const over = Object.entries(state.equipped).find(([s, e]) => s !== 'hair' && e.item.hides?.includes('ha') && !bareHairHider(e));
+    hairItem.meshes.forEach((m) => { m.visible = !over; });
+    hairItem.hiddenBy = over ? itemName(over[1].item) : null;
+  }
   state.vis = {};
   for (const [code, e] of Object.entries(state.base)) {
     const manual = code in state.manual;
@@ -3180,7 +3304,11 @@ function applyTights() {
         // a leg painted with the item's own texture (most boots of Kooh, Arin, Lucia...): its
         // bare skin takes the tights by the skin atlas UVs of the leg under it (shader: xfer)
         const tex = (m.userData.texName || '').toLowerCase();
-        const leg = legs.get(legOf.get(mesh.name.toLowerCase()));
+        // skirts and shorts hide the thighs ("la") and bring their own, painted in the item's
+        // texture: the tights stopped at the knee with bare skin up to the hem. Those thighs take
+        // the tights of the leg they hide (only the triangles lying on that leg, see tightsTransfer).
+        const leg = legs.get(legOf.get(mesh.name.toLowerCase()))
+          || (e.item.hides || []).map((h) => legs.get(String(h).toLowerCase())).find(Boolean);
         if (m.userData.tightsU && m.userData.tintKey !== 'hair' && tex !== (t?.textures?.[3] || '').toLowerCase()) {
           if (leg && tightsTransfer(mesh.geometry, leg.geo)) {
             if (!m.userData.tightsXfer) { m.userData.tightsXfer = true; m.needsUpdate = true; }
@@ -3483,6 +3611,10 @@ async function equip(slot, item, refit = true, quiet = false) {
     if (slot === 'hair' && !item?.proc) { dominantCache.delete('hair'); garmentPresetCache.delete('hair'); }
     if (item?.proc) {
       refreshVisibility(); // the fit reads the visible hair and face
+      const char = state.char;
+      await faceTexturesReady();
+      if (state.char !== char) return;
+      if (state.equipped[slot]) disposePiece(state.equipped[slot]); // equipped again meanwhile
       state.equipped[slot] = { item, meshes: loadProcPiece(item, slot) };
       applyAdjust(slot);
     } else if (item) {
@@ -4074,7 +4206,7 @@ function slotTintKeys(slot) {
   for (const p of pieces) for (const m of p.meshes) {
     if (!m.visible) continue;
     for (const x of [].concat(m.material)) {
-      const k = x.userData.tintKey;
+      const k = x.userData.noTint ? null : x.userData.tintKey;
       if (!k || k === 'skin' || k === 'hair' || keys.has(k)) continue;
       keys.set(k, texLabel(x.userData.texName));
     }
@@ -4193,7 +4325,7 @@ function overview(box) {
   const collect = (slotOrCode, label, e) => e.meshes.forEach((m) => {
     if (!m.visible) return;
     [].concat(m.material).forEach((x) => {
-      const k = x.userData.tintKey;
+      const k = x.userData.noTint ? null : x.userData.tintKey;
       if (!k || k === 'hair') return; // hair has its own section
       if (!rows.has(k)) rows.set(k, k === 'skin' ? ['Peau', ''] : [label, texLabel(x.userData.texName)]);
       // glasses and ears keep their own colour: the harmony recolours the clothes only
@@ -4967,6 +5099,8 @@ function makeEyes() {
 
 // iris style from a saved look ({ style, pupil, glints, accent } or nothing = the game iris)
 function setIris(v) {
+  // 'abysse' (full black) became 'uni': the solid iris in any eye colour
+  if (v?.style === 'abysse') v = { ...v, style: 'uni' };
   irisStyle.style = IRIS_STYLES.some(([id]) => id === v?.style) ? v.style : null;
   irisStyle.pupil = +v?.pupil || 1;
   irisStyle.glints = v?.glints ?? true;
@@ -5235,6 +5369,7 @@ async function exportVideo() {
       state.mixer.update(0);
       ownerHairPose();
       bodyStretch(state.rig);
+      bodyJiggle(state.rig, speed / VIDEO_FPS);
       world.update(1 / VIDEO_FPS);
       blinkTick(vnow);
       controls.update();
@@ -5640,10 +5775,26 @@ $('reset').onclick = async () => {
   scheduleCommit();
   status('Tenue de base' + (ui.locks.length ? ' (pièces verrouillées gardées)' : ''), false, UNDO_ACTION);
 };
+// back to the character as loaded: no pieces, colours, makeup, marks, T-shirt or silhouette.
+// Locks are ignored; one undo step brings everything back.
+$('reset-all').onclick = async () => {
+  if (!state || history.busy) return;
+  clearTimeout(history.timer);
+  if (!pendingEquips) commit(); // the current look is the step to undo
+  history.busy = true;
+  try {
+    eyeTint.linked = true;
+    eyeTint.sides.forEach((t) => { t.amount.value = 0; });
+    await restoreState({ char: state.char.folder });
+  } catch (e) { fail(e); } finally { history.busy = false; }
+  scheduleCommit();
+  status('Remise à zéro', false, UNDO_ACTION);
+};
 // a random set of piercings: 1 to 5 spots, each with an allowed jewel and side
-function randomPiercings() {
+// (ears only when something covers the face: a mask, the jewels would poke through it)
+function randomPiercings(face = true) {
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
-  const ids = PIERCING_SPOTS.map((d) => d[0]).sort(() => Math.random() - 0.5).slice(0, 1 + Math.floor(Math.random() * 5));
+  const ids = PIERCING_SPOTS.filter((d) => face || d[2] === 'Oreille').map((d) => d[0]).sort(() => Math.random() - 0.5).slice(0, 1 + Math.floor(Math.random() * 5));
   const spots = {};
   for (const id of ids) {
     const [, , , centre, jewels] = spotDef(id);
@@ -5662,7 +5813,7 @@ function randomColors() {
   const ROLE = { top: 0, ts: 0, bottom: 1, pv: 1, shoes: 2, ft: 2 };
   const garments = [], procs = new Set(), seen = new Set();
   const collect = (slotOrCode, e) => e.meshes.forEach((m) => [].concat(m.material).forEach((x) => {
-    const k = x.userData.tintKey;
+    const k = x.userData.noTint ? null : x.userData.tintKey;
     if (!k || k === 'skin' || k === 'hair' || seen.has(k)) return;
     seen.add(k);
     if (k.startsWith('proc:')) procs.add(k); else garments.push({ k, role: ROLE[slotOrCode] ?? 3 });
@@ -5700,36 +5851,99 @@ function randomBody() {
   for (const [k] of bodySliders(state.rig)) body[k] = Math.round((Math.random() + Math.random() - 1) * 80) / 100;
   updateBody(true);
 }
+// what a game item covers, from its names (Japanese and French): the random look leaves out what
+// would clash with it (procedural glasses under goggles, ears through a helmet...)
+const ITEM_KIND = [
+  ['eyewear', /メガネ|めがね|眼鏡|グラス|ゴーグル|lunettes|goggle|monocle/i],
+  ['eyes', /眼帯|アイパッチ|目隠し|アイマスク|cache-œil|bandeau|masque pour les yeux|masque de sommeil/i],
+  ['mask', /マスク|masque|仮面|お面/i],
+  ['earrings', /イヤリング|ピアス|boucles? d'oreilles?|earring/i],
+  ['ears', /耳|みみ|ミミ|oreilles/i],
+];
+function itemKinds(it) {
+  if (!it) return new Set();
+  const t = [it.name, it.fr, it.model].filter(Boolean).join(' ');
+  const k = new Set(ITEM_KIND.filter(([, re]) => re.test(t)).map(([id]) => id));
+  if (k.has('eyes')) k.delete('mask'); // an eye mask leaves the mouth and cheeks bare
+  return k;
+}
+// marks, stickers and tattoos: a few, now and then (none on a masked face)
+function randomMarks(faceBare) {
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const chance = (p) => Math.random() < p;
+  const some = (list, n) => [...list].sort(() => Math.random() - 0.5).slice(0, n);
+  const faceMarks = MARKS.filter((m) => m.zone === 'face'), bodyMarks = MARKS.filter((m) => m.zone === 'body');
+  marks.on = [
+    ...(faceBare && chance(0.45) ? some(faceMarks, 1 + Math.floor(Math.random() * 2)) : []),
+    ...(chance(0.2) ? some(bodyMarks, 1 + Math.floor(Math.random() * 2)) : []),
+  ].map((m) => m.id);
+  marks.band = pick(BAND_STYLES).id;
+  marks.tat = {};
+  if (chance(0.35)) {
+    const pool = TATTOOS.filter((t) => t.zone !== 'full' && (faceBare || t.zone !== 'face'));
+    for (const t of some(pool, 1 + Math.floor(Math.random() * 3))) marks.tat[t.id] = t.side ? pick(t.side === 'LR' ? ['L', 'R', 'LR'] : [t.side, 'LR']) : true;
+  } else if (chance(0.05)) {
+    const t = pick(TATTOOS.filter((x) => x.zone === 'full'));
+    marks.tat[t.id] = true;
+  }
+  marks.ink = pick(INKS)[1];
+}
 $('random').onclick = async () => {
   if (!state) return;
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const chance = (p) => Math.random() < p;
   const slots = SLOT_ORDER.filter((s) => !PROC_SLOTS.includes(s) && !keep(s));
+  // how often each game slot is filled (else left empty)
+  const FILL = { hair: 0.85, hat: 0.45, face: 0.35, face_acc: 0.4, top: 0.95, bottom: 0.95, shoes: 0.9, gloves: 0.4, tights: 0.3, back: 0.4, accessory: 0.35 };
   const picks = {};
   for (const slot of slots) {
-    const groups = modelGroups(slot, '');
-    if (groups.length) picks[slot] = Math.random() < 0.3 ? null : pick(pick(groups));
+    const groups = modelGroups(slot, '').filter((g) => !g[0].tee);
+    if (groups.length) picks[slot] = chance(FILL[slot] ?? 0.5) ? pick(pick(groups)) : null;
   }
-  // a hat flagged "hides the hair" (!HA) brings the character's default hair under it: with a
-  // hairstyle on, that hairstyle would vanish. Such hats are drawn only when no hairstyle is
-  // worn (their own hair then matches the default one); otherwise a hat that keeps the hair.
+  const worn = (slot) => (slot in picks ? picks[slot] : state.equipped[slot]?.item) || null;
+  // a hat flagged "hides the hair" (!HA, wigs) brings its own hair: with a hairstyle on, two
+  // heads of hair would show (the hairstyle steps aside). Such hats are drawn only when no
+  // hairstyle is worn; otherwise a hat that keeps the hair.
   // a kept hat that hides the hair: no hairstyle under it, it would not show
   if (keep('hat') && state.equipped.hat?.item.hides?.includes('ha') && 'hair' in picks) picks.hair = null;
-  const hair = 'hair' in picks ? picks.hair : state.equipped.hair?.item;
+  const hair = worn('hair');
   if (picks.hat && hair && picks.hat.hides?.includes('ha')) {
     const keeps = modelGroups('hat', '').filter((g) => !g[0].hides?.includes('ha'));
     picks.hat = keeps.length ? pick(pick(keeps)) : null;
   }
+  // one thing over the eyes / the face at a time: goggles on the hat and a face accessory that
+  // also covers the eyes clash
+  const hatK = itemKinds(worn('hat'));
+  if ('face_acc' in picks && picks.face_acc) {
+    const k = itemKinds(picks.face_acc);
+    if ((hatK.has('eyewear') || hatK.has('mask')) && (k.has('eyewear') || k.has('eyes') || k.has('mask'))) picks.face_acc = null;
+  }
   await Promise.all(Object.entries(picks).map(([slot, item]) => equip(slot, item, false))).catch(fail);
-  // accessories (glasses, ears, earrings, piercings, bracelets) half the time, fitted on the new hair
+  // what the game pieces now cover, for the accessories made here
+  const kinds = new Set(['hat', 'face_acc', 'face'].flatMap((s) => [...itemKinds(state.equipped[s]?.item)]));
+  const masked = kinds.has('mask');
+  const hat = state.equipped.hat;
+  const hatOn = !!hat && !bareHairHider(hat);
+  const blocked = {
+    glasses: kinds.has('eyewear') || kinds.has('eyes') || masked,
+    ears: hatOn || kinds.has('ears'), // animal ears through a hat, or twice
+    earrings: kinds.has('earrings'),
+    bracelets: !!state.equipped.gloves, // a bangle sinks into a glove
+  };
+  // accessories made here (glasses, ears, earrings, piercings, bracelets), fitted on the new hair
+  const ON = { glasses: 0.35, ears: 0.2, earrings: 0.55, piercings: 0.55, bracelets: 0.45 };
   for (const slot of PROC_SLOTS) {
     if (keep(slot)) { if (state.equipped[slot]) await equip(slot, state.equipped[slot].item, false).catch(fail); continue; }
     const groups = modelGroups(slot, '');
-    const on = groups.length && Math.random() < 0.5;
-    if (on && slot === 'piercings') (state.adjust.piercings ||= {}).spots = randomPiercings();
+    const on = groups.length && !blocked[slot] && chance(ON[slot] ?? 0.5);
+    if (on && slot === 'piercings') (state.adjust.piercings ||= {}).spots = randomPiercings(!masked);
     await equip(slot, on ? pick(pick(groups)) : null).catch(fail);
   }
   randomBody();
   randomColors();
+  // makeup under a mask would print on nothing: off
+  if (masked) for (const kind of ['eyes', 'lips', 'blush']) makeup[kind] = null;
+  randomMarks(!masked);
   updateMarks();
   refreshVisibility();
   buildSlots();
@@ -5895,12 +6109,24 @@ async function start() {
   // hats and hair accessories without the copy of the default hair they carry (tools/hat_split.py):
   // worn over any hairstyle; the hair-slot ones left with no hair are listed with the hats
   const split = await json('../data/hair/hat_split.json');
+  // items still carrying a whole head of hair once split (tools/audit_hair.py: twin tails sold as
+  // hats, kanzashi with their bun...): worn over another hairstyle they showed two. Kept as the
+  // game made them, as wigs: they hide the hair, and a hairstyle steps aside (refreshVisibility).
+  const wigs = await json('../data/hair/hair_audit.json').catch(() => ({}));
   for (const c of manifest.characters) {
     const sp = split[c.folder] || {};
+    const wig = wigs[c.folder] || {};
     const moved = new Set();
     for (const slot of ['hat', 'hair']) {
       for (const it of c.slots[slot] || []) {
-        const e = sp[it.model.toLowerCase()];
+        const key = it.model.toLowerCase();
+        if (key in wig) {
+          const h = (it.hides || []).map((x) => x.toLowerCase());
+          if (!h.includes('ha')) it.hides = [...(it.hides || []), 'ha', ...(c.base.hb ? ['hb'] : [])];
+          it.wig = true;
+          continue;
+        }
+        const e = sp[key];
         if (!e) continue;
         if (e.glb) { it.glb = e.glb; it.stripped = true; }
         it.hides = e.hides;
@@ -5914,7 +6140,10 @@ async function start() {
     // no shorter cuts of what is no longer a hairstyle
     if (cuts[c.folder]) cuts[c.folder] = cuts[c.folder].filter((v) => !moved.has(v.model.split('~')[0].toLowerCase()));
   }
+  // masks with the face of another character (Coo, Erika, Cecilia... Ika Musume): left out
+  const OTHER_FACE = /fc_a_z(2[3-5]|2[7-9]|3[0-3]|36)$/i;
   for (const c of manifest.characters) {
+    if (c.slots.face_acc) c.slots.face_acc = c.slots.face_acc.filter((it) => !OTHER_FACE.test(it.model));
     if (cuts[c.folder]?.length) (c.slots.hair ||= []).push(...cuts[c.folder]);
     for (const [slot, list] of Object.entries(clothes.items?.[c.folder] || {})) (c.slots[slot] ||= []).push(...list);
     for (const slot of PROC_SLOTS) c.slots[slot] = procItems(slot);
@@ -5983,7 +6212,7 @@ function setMouth(mouth) {
   blink.mouth = mouth;
   if (blink.frames) blinkShow(Math.max(0, blink.eye), mouth);
 }
-Object.assign(window.__viewer, { setMouth });
+Object.assign(window.__viewer, { setMouth, blinkShow: (e) => blinkShow(e) });
 // the VTuber mode panel (Ambiance tab): microphone or audio file -> mouth
 import('./vtuber.js?v=4').then((m) => m.initVtuber(window.__viewer)).catch((e) => console.warn('mode VTuber :', e));
 const BLINK = [1, 2, 3, 3, 2, 1, 0]; // frames of one blink, 40 ms each
@@ -5997,21 +6226,21 @@ function faceFrames(folder, tex) {
       const bytes = await fetch(url(found[0])).then((r) => (r.ok ? r.arrayBuffer() : null));
       if (!bytes) return null;
       if (!blink.worker) {
-        blink.worker = new Worker(new URL('./faces.js?v=4', import.meta.url));
+        blink.worker = new Worker(new URL('./faces.js?v=8', import.meta.url));
         blink.worker.onmessage = (e) => { const j = blink.jobs.get(e.data.id); blink.jobs.delete(e.data.id); j?.(e.data); };
       }
       const id = ++blink.id;
       const r = await new Promise((res) => { blink.jobs.set(id, res); blink.worker.postMessage({ id, folder, bytes, eyes: IRIS_SHAPES[folder] }, [bytes]); });
       if (r.error) { console.warn('clignement :', r.error); return null; }
       if (!r.result) return null;
-      const { info, base, eyes, mouths } = r.result;
+      const { info, base, eyes, lids, mouths } = r.result;
       const toCanvas = (d) => {
         const c = document.createElement('canvas');
         c.width = c.height = info.size;
         c.getContext('2d').putImageData(new ImageData(d, info.size, info.size), 0, 0);
         return c;
       };
-      return { info: { ...info, tex }, base: toCanvas(base), eyes: eyes.map(toCanvas), mouths: mouths.map(toCanvas) };
+      return { info: { ...info, tex }, base: toCanvas(base), eyes: eyes.map(toCanvas), lids: lids.map(toCanvas), mouths: mouths.map(toCanvas) };
     })().catch((err) => { console.warn('clignement :', err); return null; }));
   }
   return blink.cache.get(key);
@@ -6023,19 +6252,11 @@ async function blinkLoad(folder) {
   if (!key) return;
   const fr = await faceFrames(folder, key.slice(folder.length + 1));
   if (!fr || state.char.folder !== folder) return; // no frames, or another character was picked meanwhile
-  const { info, base, eyes, mouths } = fr;
+  // lids: black silhouettes of the lids (lid and lash line, faces.js), drawn over the iris mask:
+  // they take the recolour and the drawn iris off
+  const { info, base, eyes, lids, mouths } = fr;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = info.size;
-  // black silhouettes of the lids: drawn over the iris mask, they take the recolour off
-  const lids = eyes.map((e) => {
-    const c = document.createElement('canvas');
-    c.width = c.height = info.size;
-    const x = c.getContext('2d');
-    x.drawImage(e, 0, 0);
-    x.globalCompositeOperation = 'source-in';
-    x.fillRect(0, 0, info.size, info.size);
-    return c;
-  });
   blink.frames = { info, tex: info.tex.toLowerCase(), base, eyes, mouths, lids, canvas, ctx: canvas.getContext('2d'), iris: new Map() };
   blink.eye = -1;
   blinkShow(0);
@@ -6054,11 +6275,15 @@ function blinkShow(eye, mouth = blink.mouth) {
   if (eye) f.ctx.drawImage(f.eyes[eye - 1], 0, 0);
   if (mouth) f.ctx.drawImage(f.mouths[mouth - 1], 0, 0);
   faceMotion(eye, mouth); // the eyeshadow follows the lid, the lipstick the lips
+  irisStyle.lid.value = eye ? 1 : 0;
   // the materials are looked up again each time: a render style change rebuilds them
   state.root.traverse((o) => {
     if (!o.isMesh) return;
     for (const m of [].concat(o.material)) {
       if (!m.map || (m.userData.texName || '').toLowerCase() !== f.tex) continue;
+      // a skin piece wearing the tights texture (applyTights: same skin atlas, the face included):
+      // writing the frames into it replaced the cached tights image with bare skin, for good
+      if (m.userData.skinMap && m.map !== m.userData.skinMap) continue;
       // the frames are bigger than the game texture: free the GPU copy so it is allocated again
       if (m.map.image !== f.canvas) { m.map.image = f.canvas; m.map.dispose(); }
       m.map.needsUpdate = true;
@@ -6070,19 +6295,97 @@ function blinkShow(eye, mouth = blink.mouth) {
         it.userData.blinkOrig ||= it.image;
         const orig = it.userData.blinkOrig;
         if (!orig?.width) continue; // mask still loading
+        // redrawn at the frames' size and softened by half a game texel: the shader's thresholds
+        // then cut a smooth outline instead of the staircase of the game mask (128 px), and the
+        // lids keep their own drawn edge
         const c = document.createElement('canvas');
-        c.width = orig.width; c.height = orig.height;
-        ir = { orig, canvas: c, ctx: c.getContext('2d') };
+        c.width = c.height = Math.max(f.info.size, orig.width);
+        ir = { orig, canvas: c, ctx: c.getContext('2d'), clean: cleanIrisMask(orig, c.width, 0.5 * c.width / orig.width, IRIS_SHAPES[state.char.folder]) };
         f.iris.set(it, ir);
         it.image = c;
+        it.userData.px.value = 1 / orig.width;
         it.dispose();
       }
-      ir.ctx.drawImage(ir.orig, 0, 0);
-      if (eye) ir.ctx.drawImage(f.lids[eye - 1], 0, 0, ir.canvas.width, ir.canvas.height);
+      const n = ir.canvas.width;
+      ir.ctx.clearRect(0, 0, n, n);
+      ir.ctx.drawImage(ir.clean, 0, 0);
+      // the lid silhouette, and again a pixel lower: the antialiased lower edge of the lash line
+      // let a hairline of the game iris through
+      if (eye) for (const dy of [0, 1]) ir.ctx.drawImage(f.lids[eye - 1], 0, dy * n / f.info.size, n, n);
       it.needsUpdate = true;
     }
   });
   markDirty();
+}
+
+// The game mask at n px, softened by `blur` px (the shader's thresholds then cut a smooth outline,
+// not the staircase of the 128 px mask), with a clean eye opening in blue: per eye, the top and
+// the bottom of the game's opening fitted by smooth curves and filled, antialiased. The drawn iris
+// and the redrawn white of the eye stop on it: the game opening, blurred, bled onto the skin.
+function cleanIrisMask(orig, n, blur, eyes) {
+  const c = document.createElement('canvas');
+  c.width = c.height = n;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.filter = `blur(${blur}px)`;
+  g.drawImage(orig, 0, 0, n, n);
+  g.filter = 'none';
+  const img = g.getImageData(0, 0, n, n), d = img.data;
+  const o = document.createElement('canvas');
+  o.width = o.height = n;
+  const og = o.getContext('2d', { willReadFrequently: true });
+  og.fillStyle = '#000';
+  og.fillRect(0, 0, n, n);
+  og.fillStyle = '#fff';
+  for (const [u, v, rx, ry] of eyes || []) {
+    const xs = [], tops = [], bots = [];
+    const xa = Math.max(0, Math.floor((u - 3 * rx) * n)), xb = Math.min(n - 1, Math.ceil((u + 3 * rx) * n));
+    const ya = Math.max(0, Math.floor((v - 3.5 * ry) * n)), yb = Math.min(n - 1, Math.ceil((v + 3.5 * ry) * n));
+    for (let x = xa; x <= xb; x++) {
+      let t = -1, b = -1;
+      for (let y = ya; y <= yb; y++) if (d[(y * n + x) * 4 + 2] >= 128) { if (t < 0) t = y; b = y; }
+      if (t >= 0 && b - t >= 1) { xs.push(x + 0.5); tops.push(t); bots.push(b + 1); }
+    }
+    if (xs.length < 6) continue;
+    const ft = polyFit(xs, tops, 4), fb = polyFit(xs, bots, 4);
+    const x0 = xs[0] - 0.5, x1 = xs[xs.length - 1] + 0.5, pts = [];
+    for (let x = x0; x <= x1; x += 1) pts.push([x, ft(x)]);
+    for (let x = x1; x >= x0; x -= 1) pts.push([x, Math.max(ft(x), fb(x))]);
+    og.beginPath();
+    pts.forEach(([x, y], k) => (k ? og.lineTo(x, y) : og.moveTo(x, y)));
+    og.closePath();
+    og.fill();
+  }
+  if (!eyes?.length) og.drawImage(c, 0, 0); // no eyes known: keep the game opening
+  // softened by about a game texel, like the face around it: a razor edge read as a sticker
+  const ob = document.createElement('canvas');
+  ob.width = ob.height = n;
+  const obg = ob.getContext('2d', { willReadFrequently: true });
+  obg.filter = `blur(${2 * blur}px)`;
+  obg.drawImage(o, 0, 0);
+  const od = obg.getImageData(0, 0, n, n).data;
+  for (let i = 0; i < n * n; i++) d[i * 4 + 2] = od[i * 4 + (eyes?.length ? 0 : 2)];
+  g.putImageData(img, 0, 0);
+  return c;
+}
+// least squares polynomial of degree deg through (xs, ys), as a function (centred x)
+function polyFit(xs, ys, deg) {
+  const n = xs.length, xm = xs.reduce((a, b) => a + b, 0) / n;
+  const xsc = Math.max(1, ...xs.map((x) => Math.abs(x - xm))), m = Math.min(deg, n - 1) + 1;
+  const A = Array.from({ length: m }, () => new Float64Array(m + 1));
+  for (let i = 0; i < n; i++) {
+    const t = (xs[i] - xm) / xsc, p = [1];
+    for (let j = 1; j < 2 * m; j++) p.push(p[j - 1] * t);
+    for (let r = 0; r < m; r++) { for (let k = 0; k < m; k++) A[r][k] += p[r + k]; A[r][m] += p[r] * ys[i]; }
+  }
+  for (let col = 0; col < m; col++) {
+    let piv = col;
+    for (let r = col + 1; r < m; r++) if (Math.abs(A[r][col]) > Math.abs(A[piv][col])) piv = r;
+    [A[col], A[piv]] = [A[piv], A[col]];
+    const dv = A[col][col] || 1e-12;
+    for (let k = col; k <= m; k++) A[col][k] /= dv;
+    for (let r = 0; r < m; r++) if (r !== col) { const f = A[r][col]; for (let k = col; k <= m; k++) A[r][k] -= f * A[col][k]; }
+  }
+  return (x) => { const t = (x - xm) / xsc; let v = 0, p = 1; for (let j = 0; j < m; j++) { v += A[j][m] * p; p *= t; } return v; };
 }
 
 function blinkTick(now) {
@@ -6106,7 +6409,7 @@ function step(now, screen = true) {
   // clock carries the elapsed time to the next drawn frame
   if (!drawScreen && !spout.on) { controls.update(); return; }
   const dt = Math.min(clock.getDelta(), 0.25);
-  if (state?.mixer) { crossfadeLoop(); bodyRestore(state.rig); state.mixer.update(dt); ownerHairPose(); bodyStretch(state.rig); }
+  if (state?.mixer) { crossfadeLoop(); bodyRestore(state.rig); state.mixer.update(dt); ownerHairPose(); bodyStretch(state.rig); if (bodyJiggle(state.rig, dt)) markDirty(); }
   window.__viewer.afterAnim?.(dt); // webcam body tracking (bodytrack.js), over the animation
   world.update(dt);
   blinkTick(now);

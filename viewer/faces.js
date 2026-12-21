@@ -312,6 +312,10 @@ function eyelidLayers(a, fill, m, outerRight) {
     const s = (x - x0) / Math.max(1, x1 - x0), mid = (top[x] + bot[x]) / 2;
     return 0.35 * (yl + (yr - yl) * s) + 0.65 * (mid + 0.12 * eh) + 0.16 * eh * (1 - (2 * s - 1) ** 2);
   });
+  // a smooth arc: the bottom of the mask is ragged on some faces (lower lash marks), and the
+  // closed line came out bent in a V (Kooh, Arin)
+  const sm = polyfitEval(xr, closed, 2, xr);
+  sm.forEach((y, k) => { closed[k] = y; });
   const region = dilate(m, 5, 5);
   const hgt = xr.map((x) => bot[x] - top[x]), hmax = Math.max(...hgt);
   const core = hgt.map((v, k) => (v > 0.3 * hmax ? k : -1)).filter((k) => k >= 0);
@@ -321,11 +325,11 @@ function eyelidLayers(a, fill, m, outerRight) {
     const lid = xr.map((x, k) => top[x] + (closed[k] - top[x]) * t);
     const lidf = new Float64Array(W).fill(Infinity);
     xr.forEach((x, k) => { lidf[x] = lid[k]; });
-    const alpha = new Float32Array(NP), rgb = new Float32Array(NP * 3);
+    const alpha = new Float32Array(NP), rgb = new Float32Array(NP * 3), lidA = new Uint8Array(NP);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = y * W + x;
       if (!region[i]) continue;
-      if (t >= 1 || y < lidf[x]) { alpha[i] = 1; for (let c = 0; c < 3; c++) rgb[i * 3 + c] = fill[i * 3 + c]; }
+      if (t >= 1 || y < lidf[x]) { alpha[i] = 1; lidA[i] = 1; for (let c = 0; c < 3; c++) rgb[i * 3 + c] = fill[i * 3 + c]; }
       else if (y < lidf[x] + 0.9 * lash + 2) { alpha[i] = 1; for (let c = 0; c < 3; c++) rgb[i * 3 + c] = a[i * 3 + c] * 0.82; } // lid shadow
     }
     // the lash line: a tapered ribbon (thick at the outer corner) over the core of the eye
@@ -335,7 +339,9 @@ function eyelidLayers(a, fill, m, outerRight) {
     const up = [], dn = [];
     for (let k = 0; k < L; k++) {
       let f = L > 1 ? k / (L - 1) : 0; if (!outerRight) f = 1 - f;
-      const th = lashW * (0.5 + 0.75 * f ** 1.2) * (t >= 1 ? 0.9 : 1) * S;
+      // thick at the outer corner, tapering to a point at the inner one
+      const inner = Math.min(1, f / 0.22), taper = 0.25 + 0.75 * inner * inner * (3 - 2 * inner);
+      const th = lashW * (0.5 + 0.75 * f ** 1.2) * taper * (t >= 1 ? 0.9 : 1) * S;
       const nl = Math.hypot(dx[k], dy[k]) || 1, nx = -dy[k] / nl, ny = dx[k] / nl;
       up.push([px[k] + nx * th * 0.7, py[k] + ny * th * 0.7]);
       dn.push([px[k] - nx * th * 0.3, py[k] - ny * th * 0.3]);
@@ -346,7 +352,13 @@ function eyelidLayers(a, fill, m, outerRight) {
     const ctx = canvas4();
     ctx.fillStyle = css(col);
     ctx.beginPath(); ring.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.fill();
-    layers.push(compose(rgb, alpha, shrink4()));
+    const drawn = shrink4();
+    // the lid's silhouette (lid and lash line, not the soft shadow under them): the viewer cuts
+    // the iris mask by it. The shadow strip shows the game iris darkened, which the drawn iris
+    // (iris styles) must still cover: cut there, it left a white sliver under the lash
+    const sil = new Uint8ClampedArray(NP * 4);
+    for (let i = 0; i < NP; i++) sil[i * 4 + 3] = Math.round(Math.max(lidA[i], drawn[i * 4 + 3]) * 255);
+    layers.push([compose(rgb, alpha, drawn), sil]);
   }
   return layers;
 }
@@ -396,7 +408,9 @@ function mouthLayers(a, fill, m, mirrored, sober) {
   return [layers, [cx / W, cy / H, 2 * half / W]];
 }
 
-// an overlay brought down to the game texture's own resolution and back up (premultiplied)
+// an overlay brought down to the game texture's own resolution and back up (premultiplied).
+// For the mouths only: the lids stay at the frames' size, their edge cuts the drawn iris (iris
+// styles) and a lid softened over a game texel let the iris show through its lash line
 function native(lay, n) {
   if (n >= SIZE) return lay;
   const pm = new Float32Array(NP * 4);
@@ -444,16 +458,19 @@ async function build(folder, bytes, eyes) {
   let eyeLayers = null;
   for (const [m, u] of masks) {
     const ls = eyelidLayers(a, fill, m, mirrored ? true : u > cu);
-    eyeLayers = eyeLayers ? eyeLayers.map((l1, k) => {
-      const l2 = ls[k];
-      for (let i = 0; i < NP; i++) if (l2[i * 4 + 3] > l1[i * 4 + 3]) for (let c = 0; c < 4; c++) l1[i * 4 + c] = l2[i * 4 + c];
-      return l1;
+    eyeLayers = eyeLayers ? eyeLayers.map(([l1, s1], k) => {
+      const [l2, s2] = ls[k];
+      for (let i = 0; i < NP; i++) {
+        if (l2[i * 4 + 3] > l1[i * 4 + 3]) for (let c = 0; c < 4; c++) l1[i * 4 + c] = l2[i * 4 + c];
+        s1[i * 4 + 3] = Math.max(s1[i * 4 + 3], s2[i * 4 + 3]);
+      }
+      return [l1, s1];
     }) : ls;
   }
   const [mouths, mouth] = mm ? mouthLayers(a, fill, mm, mirrored, SOBER.has(folder)) : [[], null];
   return {
     info: { size: SIZE, eyes: eyeLayers.length, mouths: mouths.length, mouth, mirrored },
-    base, eyes: eyeLayers.map((l) => native(l, res)), mouths: mouths.map((l) => native(l, res)),
+    base, eyes: eyeLayers.map((l) => l[0]), lids: eyeLayers.map((l) => l[1]), mouths: mouths.map((l) => native(l, res)),
   };
 }
 
@@ -462,7 +479,7 @@ onmessage = async (e) => {
   try {
     const r = await build(folder, bytes, eyes);
     if (!r) { postMessage({ id, result: null }); return; }
-    const all = [r.base, ...r.eyes, ...r.mouths];
+    const all = [r.base, ...r.eyes, ...r.lids, ...r.mouths];
     postMessage({ id, result: r }, all.map((x) => x.buffer));
   } catch (err) {
     postMessage({ id, error: String(err && err.stack || err) });

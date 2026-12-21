@@ -9,7 +9,7 @@
 // Lighting: the presets of the Ambiance tab become an editable rig (sky / ground light, key light
 // with the shadow, fill, rim, each with colour, intensity, direction) plus coloured point lights.
 import * as THREE from 'three';
-import { bodyRestore, bodyStretch } from './body.js?v=20';
+import { bodyRestore, bodyStretch } from './body.js?v=21';
 
 const WORLD_KEY = 'pangya-closet.world';
 const LIGHT_KEY = 'pangya-closet.lighting';
@@ -93,6 +93,8 @@ function cloneCharacter(holder) {
     dst.material = Array.isArray(src.material) ? src.material.map((m) => cloneMaterial(m, matCache, texCache)) : cloneMaterial(src.material, matCache, texCache);
     // the bust rewrites the positions of its own geometry copy in place
     if (src.userData.bustGeo || src.userData.ownGeo) { dst.geometry = src.geometry.clone(); dst.userData.ownGeo = true; }
+    // the breast spring of a male chest (body.js) moves only the live character: at rest here
+    dst.morphTargetInfluences?.fill(0);
     if (src.isSkinnedMesh) {
       const bones = src.skeleton.bones.map((b) => pairs.get(b) || b);
       dst.bind(new THREE.Skeleton(bones, src.skeleton.boneInverses.map((x) => x.clone())), src.bindMatrix);

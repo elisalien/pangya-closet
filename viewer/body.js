@@ -15,9 +15,12 @@ import * as THREE from 'three';
 
 export const body = { height: 0, weight: 0, bust: 0 };
 export const BODY_ZERO = { height: 0, weight: 0, bust: 0 };
-// characters with no bust slider: Nuri, Nuri R, Kaz, and Azer (the front of his torso is his belly,
-// which Corpulence already shapes). Max keeps it: flat already, it only grows.
-const NO_BUST = new Set(['male', 'mm_nuri', 'h_kaz', 'a_azer']);
+// characters with no bust slider (none at the moment)
+const NO_BUST = new Set([]);
+// male characters: no breasts of their own and no breast bones. Their bust slider flattens the
+// pecs on the left as on the others, and on the right grows real breasts (growMasc), which a
+// small spring on the chest (bodyJiggle) moves the way the breast bones of the women do.
+const MASC = new Set(['male', 'mm_nuri', 'h_kaz', 'a_azer', 'd_max']);
 export const bodySliders = (rig) => [
   ['height', 'Taille', 'Jambes, buste et bras plus longs ou plus courts. La tête garde sa taille.'],
   ['weight', 'Corpulence', 'Mince à ronde : hanches, taille, cuisses et bras, à la mesure de ce perso.'],
@@ -58,7 +61,7 @@ export function makeRig(bindScene, chest, pieces = chest, folder = '') {
   bindScene.updateMatrixWorld(true);
   const bind = new Map();
   bindScene.traverse((o) => { if (!bind.has(o.name)) bind.set(o.name, o); });
-  const rig = { B: new Map(), Binv: new Map(), axis: new Map(), len: new Map(), girth: new Map(), bust: null, field: null, stretch: [], noBust: NO_BUST.has(folder) };
+  const rig = { B: new Map(), Binv: new Map(), axis: new Map(), len: new Map(), girth: new Map(), bust: null, field: null, stretch: [], noBust: NO_BUST.has(folder), masc: MASC.has(folder), jig: null };
   for (const name of Object.keys(RIG)) {
     const o = bind.get(name);
     if (!o) continue;
@@ -71,6 +74,7 @@ export function makeRig(bindScene, chest, pieces = chest, folder = '') {
   }
   const at = (n) => (rig.B.has(n) ? new THREE.Vector3().setFromMatrixPosition(rig.B.get(n)) : null);
   if (!rig.noBust) rig.bust = findBust(chest, at('Bip01_Spine2'), at('Bip01_Neck'), at('Bip01_L_UpperArm'), folder);
+  if (rig.bust) rig.bust.masc = rig.masc;
   measureGirth(rig, pieces, at('Bip01_Neck')?.y || 1);
   return rig;
 }
@@ -172,7 +176,7 @@ function findBust(meshes, s2, neck, arm, folder) {
   const lean = Number.isFinite(zLo) && Number.isFinite(zHi);
   const P = {
     ox: s2.x, oy: s2.y + 0.05 * H, oz: lean ? zLo : s2.z, sz: lean ? Math.min(0.7, Math.max(-0.7, (zHi - zLo) / (0.75 * H))) : 0,
-    H, cx, cy, az, tune,
+    H, cx, cy, az, tune, sh: arm ? Math.abs(arm.x - s2.x) : 0.6 * H,
     yB: cy - tune.dn * H, yT: Math.min(cy + tune.up * H, s2.y + H),
     gy0: s2.y - 0.6 * H, dy: 1.8 * H / (NY - 1), dt: 2 * TH / (NT - 1),
     sin: new Float32Array(NT), cos: new Float32Array(NT),
@@ -379,6 +383,159 @@ function growField(P, F) {
   }
 }
 
+// bigger, on a male chest: the pecs would only become bigger pecs, so a breast is built on it.
+// Each one is a dome on the front of the torso, pushed out along the radius (so it points a
+// little outward), centred a bit under the nipple line: the upper part slopes gently up to the
+// collar bone, the lower part is round and ends in a fold, a gap stays between the two.
+function growMasc(P, F) {
+  const { H } = P, n = NT * NY, R = F.R;
+  const G = F.G = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+  // nipple: the front-most point of the pec, kept on the chest and inside the shoulders
+  const bx = Math.min(0.62 * P.sh, Math.max(0.36 * P.sh, P.cx));
+  const by = Math.min(P.oy + 0.5 * H, Math.max(P.oy + 0.25 * H, P.cy)) - 0.06 * H;
+  const Rx = Math.max(0.3 * H, 0.82 * bx), Ru = 1.35 * Rx, Rl = 0.78 * Rx;
+  const A = 1.05 * Rx;
+  F.masc = { bx, by, Rx, Ru, Rl, A };
+  for (let j = 0; j < NY; j++) {
+    const y = P.gy0 + j * P.dy, dy = y - by;
+    // round underneath (steep at the fold), long and soft above
+    const e = 0.7 + 1.1 * sstep(-0.35 * Rx, 0.45 * Rx, dy), Ry = dy > 0 ? Ru : Rl;
+    for (let i = 0; i < NT; i++) {
+      const k = j * NT + i, r = R[k];
+      if (!(r > 0) || Math.abs(-TH + i * P.dt) > 1.75) continue;
+      const x = P.ox + r * P.sin[i];
+      let s = 0;
+      for (const sx of [-1, 1]) {
+        const dx = (x - P.ox - sx * bx) / Rx, q = dx * dx + (dy / Ry) * (dy / Ry);
+        if (q < 1) s = Math.max(s, Math.pow(1 - q * Math.sqrt(q), e)); // q^1.5: a round top, not a cone
+      }
+      if (!s) continue;
+      const d = A * s;
+      G[0][k] = d * P.sin[i]; G[2][k] = -d * P.cos[i];
+      G[1][k] = -0.12 * d * sstep(-0.2 * Rx, 0.6 * Rx, -dy); // the lower part sits a little
+    }
+  }
+}
+
+// A male chest is made of a few large triangles (about a hundred vertices over both pecs): a
+// breast pushed out of them would be a faceted point. The triangles over the breasts are cut in
+// four (2 or 3 times, until they are small), their neighbours in 2 or 3 so that no crack opens.
+// The new vertices take the mean of the attributes of their edge (skin weights: the 4 strongest
+// bones of both ends). Done once per mesh, on its bind pose; the mesh gets its own geometry.
+// The edges to cut are found by the place of their ends, not by vertex number, and on all the
+// meshes at once: a seam of the UVs, or the border between two meshes of the same top, is cut on
+// both sides (else a crack opens there).
+function mascSubdivideAll(meshes, P, m) {
+  const subs = meshes.map((x) => mascSubdivider(x, P, m)).filter(Boolean);
+  for (let pass = 0; pass < 3; pass++) {
+    const S = new Set();
+    for (const x of subs) x.mark(S);
+    if (!S.size) break;
+    for (const x of subs) x.apply(S);
+  }
+  const out = [];
+  for (const x of subs) if (x.done()) out.push(x.mesh);
+  return out;
+}
+function mascSubdivider(mesh, P, m) {
+  const g0 = mesh.geometry, bg = mesh.userData.bustGeo;
+  const si0 = g0.attributes.skinIndex, sw0 = g0.attributes.skinWeight;
+  if (!si0 || !sw0 || g0.morphAttributes.position) return null;
+  const cls = mesh.skeleton.bones.map((b) => { const k = keyOf(b); return k && /Pelvis|Spine|Neck|Clavicle/.test(k) ? 1 : 0; });
+  const names = Object.keys(g0.attributes);
+  const A = {};
+  const get = ['getX', 'getY', 'getZ', 'getW'];
+  for (const k of names) {
+    // read through the getters: interleaved or normalized attributes come out as plain values
+    const a = g0.attributes[k], src = k === 'position' && bg ? bg.pos0 : k === 'normal' && bg?.nrm0 ? bg.nrm0 : null, v = [];
+    if (src) for (let i = 0; i < src.length; i++) v.push(src[i]);
+    else for (let i = 0; i < a.count; i++) for (let c = 0; c < a.itemSize; c++) v.push(a[get[c]](i));
+    A[k] = { size: a.itemSize, Ctor: k === 'skinIndex' ? Uint16Array : Float32Array, v };
+  }
+  const pos = A.position.v, si = A.skinIndex.v, sw = A.skinWeight.v;
+  let idx = g0.index ? Array.from(g0.index.array) : Array.from({ length: pos.length / 3 }, (_, i) => i);
+  let groups = g0.groups.length ? g0.groups.map((x) => ({ ...x })) : null;
+  const { H } = P, minEdge = 0.045 * H;
+  const torso = (i) => { let t = 0; for (let c = 0; c < 4; c++) if (cls[si[i * 4 + c]]) t += sw[i * 4 + c]; return t >= 0.5; };
+  const near = (x, y, z) => {
+    if (Math.abs(Math.atan2(x - P.ox, -(z - axisZ(P, y)))) > 1.75) return false;
+    const dy = y - m.by, ry = dy > 0 ? m.Ru : m.Rl;
+    for (const sx of [-1, 1]) { const dx = (x - P.ox - sx * m.bx) / m.Rx; if (dx * dx + (dy / ry) * (dy / ry) < 1.3) return true; }
+    return false;
+  };
+  const len = (a, b) => Math.hypot(pos[a * 3] - pos[b * 3], pos[a * 3 + 1] - pos[b * 3 + 1], pos[a * 3 + 2] - pos[b * 3 + 2]);
+  const ek = (a, b) => (a < b ? a * 1e7 + b : b * 1e7 + a);
+  const qk = 4000 / H, pk = (i) => `${Math.round(pos[i * 3] * qk)},${Math.round(pos[i * 3 + 1] * qk)},${Math.round(pos[i * 3 + 2] * qk)}`;
+  const pek = (a, b) => { const u = pk(a), v = pk(b); return u < v ? u + '|' + v : v + '|' + u; };
+  // the vertex in the middle of the edge a-b
+  const mid = (a, b) => {
+    const n = pos.length / 3;
+    for (const k of names) {
+      const { size, v } = A[k];
+      if (k === 'skinIndex' || k === 'skinWeight') continue;
+      for (let c = 0; c < size; c++) v.push((v[a * size + c] + v[b * size + c]) / 2);
+      if (k === 'normal') { const l = Math.hypot(v[n * 3], v[n * 3 + 1], v[n * 3 + 2]) || 1; for (let c = 0; c < 3; c++) v[n * 3 + c] /= l; }
+    }
+    const w = new Map();
+    for (const e of [a, b]) for (let c = 0; c < 4; c++) { const wt = sw[e * 4 + c]; if (wt > 0) w.set(si[e * 4 + c], (w.get(si[e * 4 + c]) || 0) + wt / 2); }
+    const top = [...w].sort((p, q) => q[1] - p[1]).slice(0, 4), sum = top.reduce((s, p) => s + p[1], 0) || 1;
+    for (let c = 0; c < 4; c++) { si.push(top[c] ? top[c][0] : 0); sw.push(top[c] ? top[c][1] / sum : 0); }
+    return n;
+  };
+  let changed = false;
+  const mark = (split) => {
+    for (let t = 0; t < idx.length; t += 3) {
+      const a = idx[t], b = idx[t + 1], c = idx[t + 2];
+      if (!(torso(a) && torso(b) && torso(c))) continue;
+      if (Math.max(len(a, b), len(b, c), len(c, a)) < minEdge) continue;
+      let hit = false;
+      for (const [u, v, w] of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1 / 3, 1 / 3, 1 / 3]]) {
+        const q = (o) => u * pos[a * 3 + o] + v * pos[b * 3 + o] + w * pos[c * 3 + o];
+        if (near(q(0), q(1), q(2))) { hit = true; break; }
+      }
+      if (hit) { split.add(pek(a, b)); split.add(pek(b, c)); split.add(pek(c, a)); }
+    }
+  };
+  const apply = (split) => {
+    const mids = new Map(), M = (a, b) => { const k = ek(a, b); let i = mids.get(k); if (i === undefined) mids.set(k, (i = mid(a, b))); return i; };
+    const out = [], ranges = groups ? groups.map((x) => [x.start, x.start + x.count]) : null, counts = groups ? groups.map(() => 0) : null;
+    for (let t = 0; t < idx.length; t += 3) {
+      const v = [idx[t], idx[t + 1], idx[t + 2]], s = [0, 1, 2].map((e) => split.has(pek(v[e], v[(e + 1) % 3])));
+      const n0 = out.length, ns = s.filter(Boolean).length;
+      if (ns === 0) out.push(...v);
+      else if (ns === 3) {
+        const [a, b, c] = v, ab = M(a, b), bc = M(b, c), ca = M(c, a);
+        out.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
+      } else {
+        // turn the triangle so that its first edge is split (and, with 2, its last one is not)
+        let r = 0;
+        if (ns === 1) r = s.indexOf(true); else r = (s.indexOf(false) + 1) % 3;
+        const a = v[r], b = v[(r + 1) % 3], c = v[(r + 2) % 3], ab = M(a, b);
+        if (ns === 1) out.push(a, ab, c, ab, b, c);
+        else { const bc = M(b, c); out.push(ab, b, bc, a, ab, bc, a, bc, c); }
+      }
+      if (groups) { const gi = ranges.findIndex(([s0, s1]) => t >= s0 && t < s1); if (gi >= 0) counts[gi] += out.length - n0; }
+    }
+    if (out.length !== idx.length) changed = true;
+    idx = out;
+    if (groups) { let s = 0; groups = groups.map((x, i) => { const y = { ...x, start: s, count: counts[i] }; s += counts[i]; return y; }); }
+  };
+  const done = () => {
+    if (!changed) return false;
+    const g = new THREE.BufferGeometry();
+    for (const k of names) g.setAttribute(k, new THREE.BufferAttribute(new A[k].Ctor(A[k].v), A[k].size));
+    g.setIndex(idx);
+    if (groups) for (const x of groups) g.addGroup(x.start, x.count, x.materialIndex);
+    g.computeBoundingBox();
+    g.computeBoundingSphere();
+    if (bg) g0.dispose(); // its own copy already (else it is shared with the glb cache)
+    mesh.geometry = g;
+    mesh.userData.bustGeo = { pos0: g.attributes.position.array.slice(), nrm0: g.attributes.normal?.array.slice() || null, moved: false };
+    return true;
+  };
+  return { mesh, mark, apply, done };
+}
+
 // the fields at (t, y), between the nodes that have something
 const _s = { R: 0, F: 0, W: 0, gx: 0, gy: 0, gz: 0 };
 function sample(P, F, t, y) {
@@ -499,7 +656,12 @@ function bustField(rig, pieces) {
   if (rig.field?.key === key) return rig.field;
   const env = envelope(P, pieces);
   const F = { key, ...env, ...flatField(P, env.R), G: null, recs: new Map() };
-  growField(P, F);
+  (P.masc ? growMasc : growField)(P, F);
+  if (P.masc) {
+    const todo = pieces.filter(([m, own]) => own && m.isSkinnedMesh && !m.userData.mascSub).map(([m]) => m);
+    todo.forEach((m) => { m.userData.mascSub = true; });
+    for (const m of mascSubdivideAll(todo, P, F.masc)) CYL.delete(m);
+  }
   for (const [m, own] of pieces) {
     if (!own || !m.isSkinnedMesh || F.recs.has(m)) continue;
     const rec = bustRec(m, P, F);
@@ -595,6 +757,7 @@ export function applyBody(rig, pieces, bones, root) {
     skeletons.add(mesh.skeleton);
     bustMesh(mesh, (own && field?.recs.get(mesh)) || null, kb);
   }
+  if (rig.masc) jiggleSetup(rig, pieces, field, kb, bones);
   for (const sk of skeletons) {
     if (!sk._inv0) sk._inv0 = sk.boneInverses;
     sk.boneInverses = sk._inv0.map((m, i) => {
@@ -631,6 +794,91 @@ export function bodyStretch(rig) {
     (s.after ||= new THREE.Vector3()).copy(p);
   }
 }
+// ---------- jiggle (male breasts) ----------
+// The women's breasts have bones of their own, moved by the game's animations. The breasts grown
+// on a male chest get a light spring instead: a point per breast follows the chest (Bip01_Spine2)
+// with some lag and bounce, and its offset is added to the breast in bind space through 6 morph
+// targets (x, y, z of each side), weighted by how much each vertex was pushed out. The skinning
+// then carries it with the chest like the rest of the breast.
+const JIG = { f: 4.2, zeta: 0.28, max: 0.045 }; // frequency (Hz), damping ratio, longest offset (× chest height)
+function jiggleSetup(rig, pieces, field, k, bones) {
+  const P = rig.bust, spine = bones.get('Bip01_Spine2');
+  const on = !!(field?.masc && k > 0 && spine && rig.B.has('Bip01_Spine2'));
+  const meshes = [];
+  for (const [mesh, own] of pieces) {
+    const rec = on && own && mesh.isSkinnedMesh ? field.recs.get(mesh) : null;
+    if (rec) {
+      if (mesh.userData.jigRec !== rec) jiggleMorphs(mesh, rec, P, field.masc);
+      meshes.push(mesh);
+    } else if (mesh.morphTargetInfluences && mesh.userData.jigRec) mesh.morphTargetInfluences.fill(0);
+  }
+  if (!on || !meshes.length) { rig.jig = null; return; }
+  const m = field.masc, old = rig.jig;
+  rig.jig = {
+    k, meshes, spine, Binv: rig.Binv.get('Bip01_Spine2'),
+    sides: [-1, 1].map((sx, i) => ({
+      p: new THREE.Vector3(P.ox + sx * m.bx, m.by, P.az - k * m.A), // the breast, in bind space
+      x: old?.sides[i].x.clone() || new THREE.Vector3(), v: old?.sides[i].v.clone() || new THREE.Vector3(),
+      prev: old?.sides[i].prev?.clone() || null, ready: !!old?.sides[i].prev,
+    })),
+    lim: JIG.max * P.H * k,
+  };
+}
+// morph targets of one mesh: the unit offset of each side along x, y, z, times the vertex's weight
+function jiggleMorphs(mesh, rec, P, m) {
+  const g = mesh.geometry, n = g.attributes.position.count, p0 = mesh.userData.bustGeo?.pos0 || g.attributes.position.array;
+  const T = [0, 1, 2, 3, 4, 5].map(() => new Float32Array(n * 3));
+  for (let j = 0; j < rec.idx.length; j++) {
+    const i = rec.idx[j], d = Math.hypot(rec.dG[j * 3], rec.dG[j * 3 + 1], rec.dG[j * 3 + 2]) / m.A;
+    if (d < 0.02) continue;
+    const w = Math.pow(Math.min(1, d), 1.3), side = p0[i * 3] < P.ox ? 0 : 3;
+    for (let c = 0; c < 3; c++) T[side + c][i * 3 + c] = w;
+  }
+  g.morphAttributes.position = T.map((a) => new THREE.BufferAttribute(a, 3));
+  g.morphTargetsRelative = true;
+  g.dispose(); // the renderer keeps the morph texture of a geometry: built again with these
+  mesh.updateMorphTargets();
+  mesh.userData.jigRec = rec;
+}
+// each frame, after bodyStretch (dt: seconds since the last frame; 0 = a still pose)
+const _a = new THREE.Vector3(), _d = new THREE.Vector3(), _M = new THREE.Matrix4(), _Mi = new THREE.Matrix4(), _Mi3 = new THREE.Matrix3();
+export function bodyJiggle(rig, dt) {
+  const J = rig?.jig;
+  if (!J) return;
+  J.spine.updateWorldMatrix(true, false);
+  _M.multiplyMatrices(J.spine.matrixWorld, J.Binv); // bind space -> world, as the chest is skinned
+  _Mi3.setFromMatrix4(_Mi.copy(_M).invert());
+  const w = 2 * Math.PI * JIG.f, K = w * w, C = 2 * JIG.zeta * w;
+  const h = Math.min(dt, 0.25), steps = Math.max(1, Math.ceil(h / (1 / 120)));
+  const out = [];
+  for (const s of J.sides) {
+    _a.copy(s.p).applyMatrix4(_M);
+    if (!s.ready) { s.x.copy(_a); s.v.set(0, 0, 0); (s.prev ||= new THREE.Vector3()).copy(_a); s.ready = true; }
+    // the chest goes from where it was to where it is over the substeps (at a low frame rate
+    // a jump of the whole frame at once would throw the breasts to their limit every time)
+    for (let q = 0; q < steps && dt > 0; q++) {
+      const e = h / steps;
+      _d.lerpVectors(s.prev, _a, (q + 1) / steps).sub(s.x).negate();
+      s.v.addScaledVector(_d, -K * e).multiplyScalar(Math.max(0, 1 - C * e));
+      s.x.addScaledVector(s.v, e);
+    }
+    s.prev.copy(_a);
+    // the offset, in bind space; a jump (a cut, a new animation) is not followed
+    _d.subVectors(s.x, _a).applyMatrix3(_Mi3);
+    const l = _d.length();
+    // softly held under the limit; a teleport (a cut, a new character pose) is dropped
+    if (l > 20 * J.lim) { s.x.copy(_a); s.v.set(0, 0, 0); _d.set(0, 0, 0); } else if (l > 1e-9) _d.multiplyScalar(J.lim * Math.tanh(l / J.lim) / l);
+    out.push(_d.x, _d.y, _d.z);
+  }
+  let moved = false;
+  for (const m of J.meshes) {
+    const f = m.morphTargetInfluences;
+    if (!f) continue;
+    for (let c = 0; c < 6; c++) { if (Math.abs(f[c] - out[c]) > 1e-6) moved = true; f[c] = out[c]; }
+  }
+  return moved; // something to draw again
+}
+
 // after a geometry is given back: drop the bust copy
 export function disposeBody(mesh) {
   if (mesh.userData.bustGeo) mesh.geometry.dispose();

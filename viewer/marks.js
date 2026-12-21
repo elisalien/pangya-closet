@@ -395,7 +395,15 @@ const browFrag = `
           vec3 ls = uSkinRef - uBrowRef;
           float tb = dot(uSkinRef - srgb, ls) / max(dot(ls, ls), 1e-4);
           float offB = length(srgb - (uSkinRef - ls * tb)) / max(length(ls), 0.05);
-          float wb = by * smoothstep(0.2, 0.45, tb) * (1.0 - smoothstep(0.2, 0.35, offB)) * uBrowAmt;
+          // the stroke's centre is often a darker shade of the brow colour (Lucia: deep red
+          // under a pink outline): off that line by its brightness only. Its chromaticity still
+          // matches the brow's: also counted, unless near black (eyeliner)
+          vec3 pB = mix(uSkinRef, uBrowRef, clamp(tb, 0.0, 1.0));
+          float offC = length(srgb / max(srgb.r + srgb.g + srgb.b, 1e-4) - pB / max(pB.r + pB.g + pB.b, 1e-4))
+            / max(length(uSkinRef / (uSkinRef.r + uSkinRef.g + uSkinRef.b) - uBrowRef / max(uBrowRef.r + uBrowRef.g + uBrowRef.b, 1e-4)), 0.03);
+          float onLine = max(1.0 - smoothstep(0.2, 0.35, offB),
+            (1.0 - smoothstep(0.45, 0.7, offC)) * smoothstep(0.1, 0.2, dot(srgb, vec3(0.299, 0.587, 0.114))));
+          float wb = by * smoothstep(0.2, 0.45, tb) * onLine * uBrowAmt;
           if (wb > 0.0) {
             // the hair colour, a little darker, keeping the stroke's own shading
             vec3 tg = pow(max(uBrowHair, 0.0), vec3(1.0 / 2.2)) * 0.62;
@@ -407,7 +415,12 @@ const browFrag = `
             // the skin share is the skin as shown (chosen tone), not the texture's own skin:
             // on a dark skin tone the soft brow edges were rebuilt in the pale original skin
             vec3 skB = mix(uSkinRef, uSkinTarget, uSkinAmt);
-            vec3 nb = clamp(mix(skB, tg, tc) * relB, 0.0, 1.0);
+            // the soft edge of the stroke (mostly skin) keeps the skin's hue and only its
+            // shading: given its linear share of the hair colour, a saturated tint (blue) drew
+            // a wide coloured halo on the skin around a thin brow
+            float tcC = smoothstep(0.3, 0.85, tc);
+            vec3 c1 = mix(skB, tg, tc), c2 = mix(skB, tg, tcC);
+            vec3 nb = clamp(c2 * (dot(c1, lwB) * relB / max(dot(c2, lwB), 1e-3)), 0.0, 1.0);
             diffuseColor.rgb = mix(diffuseColor.rgb, pow(nb, vec3(2.2)), wb);
           }
         }`;

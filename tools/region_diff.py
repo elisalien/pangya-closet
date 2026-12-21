@@ -31,6 +31,17 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
 REGIONS = os.path.join(DATA, "regions")
 SEEN = os.path.join(REGIONS, "seen.tsv")
+SEVEN_ZIP = shutil.which("7z") or r"C:\Program Files\7-Zip\7z.exe"
+
+
+def extract_with_7z(zip_path, work):
+    """Unpack only the projectg*.pak files, flat, into work."""
+    import subprocess
+    for f in os.listdir(work):
+        os.remove(os.path.join(work, f))
+    subprocess.run([SEVEN_ZIP, "e", "-y", "-o" + work, zip_path, "projectg*.pak", "-r"],
+                   check=True, stdout=subprocess.DEVNULL)
+    return [os.path.join(work, f) for f in os.listdir(work) if f.lower().endswith(".pak")]
 
 
 def clean_names(names):
@@ -86,11 +97,15 @@ def main():
             if not members:
                 sys.exit("%s: no projectg*.pak in zip" % name)
             paks = []
-            for m in members:
-                dst = os.path.join(work, os.path.basename(m.filename.replace("\\", "/")))
-                with z.open(m) as src, open(dst, "wb") as o:
-                    shutil.copyfileobj(src, o, 1 << 20)
-                paks.append(dst)
+            try:
+                for m in members:
+                    dst = os.path.join(work, os.path.basename(m.filename.replace("\\", "/")))
+                    with z.open(m) as src, open(dst, "wb") as o:
+                        shutil.copyfileobj(src, o, 1 << 20)
+                    paks.append(dst)
+            except NotImplementedError:
+                # deflate64 and other methods Python cannot read: fall back to 7-Zip
+                paks = extract_with_7z(args.zip, work)
         paks.sort(key=lambda p: os.path.basename(p).lower())
 
         index, bad = {}, []

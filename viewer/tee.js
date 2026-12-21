@@ -291,6 +291,7 @@ function makeTargets(meshes) {
       const key = (m.userData.texName || '#' + m.uuid).toLowerCase();
       if (!byKey.has(key)) byKey.set(key, { key, parts: [], src: m.userData.teeSrc || m.map || null });
       m.userData.teeSrc ||= m.map || null;
+      m.userData.noTint = true; // the print keeps its colours: the fabric colour is chosen here
       byKey.get(key).parts.push({ mesh, mi });
     });
   }
@@ -456,6 +457,7 @@ function setMap(t, tex) {
     const m = matsOf(mesh)[mi];
     if (!m) continue;
     if (!m.userData.teeSrc && m.map !== tex) m.userData.teeSrc = m.map;
+    m.userData.noTint = true;
     if (m.map !== tex) {
       const had = !!m.map;
       m.map = tex;

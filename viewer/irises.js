@@ -17,7 +17,7 @@ export const EYES = {
   a_azer: [[0.21, 0.315, 0.0625, 0.014]], // a narrow slit: no iris to recolour, but it blinks
   female: [[0.143, 0.244, 0.06, 0.054]], // iris centre measured on the texture (the old 0.15 looked outward)
   c_cesillia: [[0.372, 0.508, 0.056, 0.064]],
-  d_max: [[0.257, 0.333, 0.026, 0.017]],
+  d_max: [[0.262, 0.341, 0.027, 0.024]], // narrow eyes: an iris taller than the opening, cut by the lids
   e_kooh: [[0.344, 0.411, 0.063, 0.063], [0.662, 0.413, 0.063, 0.064]],
   g_arin: [[0.362, 0.312, 0.048, 0.06], [0.648, 0.312, 0.048, 0.06]],
   h_kaz: [[0.349, 0.43, 0.043, 0.034], [0.637, 0.43, 0.043, 0.034]],
@@ -33,7 +33,7 @@ export const EYES = {
 export const IRIS_STYLES = [
   ['cristal', 'Cristal'], ['etoile', 'Étoile'], ['coeur', 'Cœur'],
   ['prisme', 'Prisme'], ['felin', 'Félin'], ['hypnose', 'Hypnose'],
-  ['spirale', 'Spirale'], ['abysse', 'Noir total'], ['kyoani', 'Studio'],
+  ['spirale', 'Spirale'], ['uni', 'Uni'], ['kyoani', 'Studio'],
   ['shoujo', 'Shōjo'], ['fleur', 'Fleur'], ['croix', 'Croix'], ['chevre', 'Chèvre'],
 ];
 
@@ -126,8 +126,10 @@ const DRAW = {
     }
     lidShadow(L.line, o, 0.42, 0.62);
     stroke(L.line, ngon(10, 0.98), 0.07);
-    fill(L.line, star(4, 0.4 * o.pupil, 0.17 * o.pupil, -Math.PI / 2));
-    fill(L.hi, star(4, 0.16 * o.pupil, 0.06 * o.pupil, -Math.PI / 2), 0.9);
+    // a dark star pupil with a thin sparkle in it (a fat light star in the middle read as a
+    // hole in the pupil, a square ring seen from afar)
+    fill(L.line, star(4, 0.4 * o.pupil, 0.19 * o.pupil, -Math.PI / 2));
+    fill(L.hi, star(4, 0.13 * o.pupil, 0.025 * o.pupil, -Math.PI / 2, 0.04 * o.pupil, -0.05 * o.pupil), 0.75);
     if (o.glints) {
       fill(L.hi, star(4, 0.3, 0.07, -Math.PI / 2, -0.42, -0.4));
       fill(L.hi, star(4, 0.14, 0.035, -Math.PI / 4, 0.45, 0.42), 0.85);
@@ -211,13 +213,16 @@ const DRAW = {
     stroke(L.line, ngon(16, 0.98), 0.07);
     if (o.glints) fill(L.hi, ngon(6, 0.12, 0, -0.45, -0.45), 0.9);
   },
-  abysse(L, o) {
-    // full black: the iris is a near-black disc in a deep tone of the eye colour (the empty,
-    // dark-eyed look), a faint lighter band at the bottom and, with glints, one dull highlight
-    facets(L.val, 10, 0.6, 1.3, 0, 0.04);
-    fill(L.line, ngon(24, 1.3), 0.9);
-    fill(L.line, [[-1.3, 0.55], [1.3, 0.55], [1.3, 1.3], [-1.3, 1.3]], 0.72);
-    if (o.glints) fill(L.hi, ngon(8, 0.13, 0, -0.38, -0.4), 0.55);
+  uni(L, o) {
+    // solid colour: the whole iris in the chosen eye colour (black, white, any), no pupil, no
+    // rings; only a soft lid shadow at the top, a faint lighter bottom and the glints
+    fill(L.val, ngon(24, 1.3), 0.5);
+    fill(L.val, [[-1.3, 0.5], [1.3, 0.5], [1.3, 1.3], [-1.3, 1.3]], 0.58);
+    lidShadow(L.line, o, 0.3, 0.3);
+    if (o.glints) {
+      fill(L.hi, ngon(10, 1, 0).map(([x, y]) => [-0.36 + x * 0.17, -0.38 + y * 0.24]));
+      fill(L.hi, ngon(8, 0.08, 0, 0.36, 0.4), 0.85);
+    }
   },
   kyoani(L, o) {
     // soft studio anime iris: a dark top (lid shadow, wide), the eye colour in the middle and
