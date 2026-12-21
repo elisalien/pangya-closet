@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pangya Creator – habille tes persos PangYa</title>
+  <meta name="description" content="Pangya Creator : une app gratuite pour Windows, Mac et Linux. Habille les personnages de PangYa, change leurs couleurs, joue leurs animations et prends des captures.">
+  <meta name="theme-color" content="#fff5fa">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <meta property="og:title" content="Pangya Creator">
+  <meta property="og:description" content="Habille tes persos PangYa, change leurs couleurs, prends des captures.">
+  <meta property="og:image" content="outfits/hero.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Aller au contenu</a>
+
+  <main id="main">
+
+    <!-- 1. HERO -->
+    <header class="hero">
+      <div class="wrap hero__inner">
+        <div class="hero__text">
+          <p class="tag">✦ Gratuit · Windows, Mac et Linux</p>
+          <h1>Pangya <span class="grad-text">Creator</span></h1>
+          <p class="lead">Habille tes persos PangYa préférés.<br>Choisis, colore, anime, capture !</p>
+
+          <!-- Lien de téléchargement : à changer ici ET dans la section « Rappel » plus bas -->
+          <div class="dl" data-dl>
+            <!-- Liens et tailles : voir RELEASE dans main.js. Ce lien Windows sert si JavaScript est coupé. -->
+            <a class="btn-dl" href="https://github.com/elisalien/pangya-closet/releases/download/v1.2.0/Pangya-Closet-Setup-1.2.0.exe" download data-dl-btn>
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M11 3h2v10.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6zM5 19h14v2H5z"/></svg>
+              <span data-dl-label>Télécharger pour Windows</span>
+            </a>
+            <p class="dl__meta" data-dl-meta>Version 1.2.0 · 176 Mo · Windows 10 et 11</p>
+            <div class="dl__pick" role="group" aria-label="Choisis ta machine" hidden>
+              <span class="dl__pick-label" aria-hidden="true">Ma machine :</span>
+              <button type="button" data-os="win" aria-pressed="true">Windows</button>
+              <button type="button" data-os="mac" aria-pressed="false">Mac</button>
+              <button type="button" data-os="linux" aria-pressed="false">Linux</button>
+            </div>
+            <p class="dl__alt" data-dl-alt></p>
+            <noscript><p class="dl__alt">Aussi pour
+              <a href="https://github.com/elisalien/pangya-closet/releases/download/v1.2.0/Pangya-Closet-1.2.0-mac-arm64.dmg">Mac (puce Apple)</a> ·
+              <a href="https://github.com/elisalien/pangya-closet/releases/download/v1.2.0/Pangya-Closet-1.2.0-mac-x64.dmg">Mac Intel</a> ·
+              <a href="https://github.com/elisalien/pangya-closet/releases/download/v1.2.0/Pangya-Closet-1.2.0-linux-x86_64.AppImage">Linux</a> ·
+              <a href="https://github.com/elisalien/pangya-closet/releases/download/v1.2.0/Pangya-Closet-arm64-Setup-1.2.0.exe">Windows ARM</a></p></noscript>
+          </div>
+        </div>
+
+        <figure class="hero__art">
+          <span class="sparkle s1" aria-hidden="true">✦</span>
+          <span class="sparkle s2" aria-hidden="true">♡</span>
+          <span class="sparkle s3" aria-hidden="true">✧</span>
+          <img src="outfits/hero.png" width="720" height="900"
+               alt="Un personnage de PangYa habillé d'une tenue pastel, prêt à jouer"
+               fetchpriority="high">
+        </figure>
+      </div>
+    </header>
+
+    <!-- 2. GALERIE -->
+    <section class="section" id="galerie" aria-labelledby="galerie-titre">
+      <div class="wrap">
+        <h2 id="galerie-titre" class="reveal">Quelques looks <span aria-hidden="true">♡</span></h2>
+        <p class="sub reveal">Faits et animés avec l'app. Touche un look pour le voir en grand.</p>
+
+        <!-- Pour changer un look : remplace look-XX.mp4 (la vidéo) et look-XX.jpg (l'image d'attente) dans /outfits/, mêmes noms. -->
+        <ul class="gallery">
+          <li class="reveal">
+            <button class="card" type="button" data-video="outfits/look-01.mp4" aria-label="Voir le look 1 en grand">
+              <video src="outfits/look-01.mp4" poster="outfits/look-01.jpg" width="600" height="750"
+                     muted loop playsinline preload="none" aria-label="Un personnage de PangYa habillé dans l'app, qui bouge en boucle"></video>
+            </button>
+          </li>
+          <li class="reveal">
+            <button class="card" type="button" data-video="outfits/look-02.mp4" aria-label="Voir le look 2 en grand">
+              <video src="outfits/look-02.mp4" poster="outfits/look-02.jpg" width="600" height="750"
+                     muted loop playsinline preload="none" aria-label="Un personnage de PangYa habillé dans l'app, qui bouge en boucle"></video>
+            </button>
+          </li>
+          <li class="reveal">
+            <button class="card" type="button" data-video="outfits/look-03.mp4" aria-label="Voir le look 3 en grand">
+              <video src="outfits/look-03.mp4" poster="outfits/look-03.jpg" width="600" height="750"
+                     muted loop playsinline preload="none" aria-label="Un personnage de PangYa habillé dans l'app, qui bouge en boucle"></video>
+            </button>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 3. CE QUE TU PEUX FAIRE -->
+    <section class="section section--soft" aria-labelledby="faire-titre">
+      <div class="wrap">
+        <h2 id="faire-titre" class="reveal">Ce que tu peux faire</h2>
+        <ul class="features">
+          <li class="feature reveal">
+            <span class="feature__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M8 3 4 6l2 4 2-1v12h8V9l2 1 2-4-4-3h-2a2 2 0 0 1-4 0z"/></svg>
+            </span>
+            <h3>Habiller</h3>
+            <p>Mélange hauts, bas, coiffures et accessoires.</p>
+          </li>
+          <li class="feature reveal">
+            <span class="feature__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.9-.6-1.2-.6-2 0-.9.7-1.4 1.6-1.4H17a4 4 0 0 0 4-4c0-5-4-9-9-9z"/><circle cx="7.5" cy="11" r="1.4" fill="#fff"/><circle cx="10" cy="7" r="1.4" fill="#fff"/><circle cx="14.5" cy="7" r="1.4" fill="#fff"/></svg>
+            </span>
+            <h3>Changer les couleurs</h3>
+            <p>Teinte chaque pièce, les cheveux et les yeux.</p>
+          </li>
+          <li class="feature reveal">
+            <span class="feature__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+            </span>
+            <h3>Animer</h3>
+            <p>Fais danser, saluer ou swinguer ton perso.</p>
+          </li>
+          <li class="feature reveal">
+            <span class="feature__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M9 4 7.5 6H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2.5L15 4z"/><circle cx="12" cy="13" r="3.5" fill="#fff"/></svg>
+            </span>
+            <h3>Capturer</h3>
+            <p>Garde une jolie image de ton look en un clic.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 3 bis. POUR ALLER PLUS LOIN -->
+    <section class="section" aria-labelledby="plus-titre">
+      <div class="wrap">
+        <h2 id="plus-titre" class="reveal">Pour aller plus loin <span aria-hidden="true">✧</span></h2>
+        <ul class="extras">
+          <li class="extra reveal">
+            <span class="feature__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M8 3 4 6l2 4 2-1v12h8V9l2 1 2-4-4-3h-2a2 2 0 0 1-4 0z"/><path d="M12 12.2l.9 1.8 2 .3-1.45 1.4.35 2-1.8-.95-1.8.95.35-2-1.45-1.4 2-.3z" fill="#fff"/></svg>
+            </span>
+            <h3>T-shirt personnalisé</h3>
+            <p>Crée ton propre t-shirt : choisis le tissu, pose tes images devant et derrière.</p>
+          </li>
+          <li class="extra reveal">
+            <span class="feature__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0h-2a5 5 0 0 1-10 0zm6 8h2v3h-2z"/></svg>
+            </span>
+            <h3>Mode VTuber</h3>
+            <p>Ton perso parle avec ta voix. Avec la webcam, il bouge le buste et les bras comme toi.</p>
+          </li>
+          <li class="extra reveal">
+            <span class="feature__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-6v-2h5V7H4v3H2V6a1 1 0 0 1 1-1zM2 12a9 9 0 0 1 9 9H9a7 7 0 0 0-7-7zm0 4a5 5 0 0 1 5 5H5a3 3 0 0 0-3-3zm0 4h1v1H2z"/></svg>
+            </span>
+            <h3>Sortie Spout en direct</h3>
+            <p>Envoie ton perso en temps réel dans OBS, Resolume ou TouchDesigner, fond transparent possible.</p>
+            <p class="extra__note">Windows seulement, avec la <a href="https://github.com/elisalien/pangya-closet">version code source</a>. Pas encore dans l'app.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 4. COMMENT ÇA MARCHE -->
+    <section class="section" aria-labelledby="etapes-titre">
+      <div class="wrap">
+        <h2 id="etapes-titre" class="reveal">Comment ça marche</h2>
+        <ol class="steps">
+          <li class="step reveal">
+            <span class="step__num" aria-hidden="true">1</span>
+            <h3>Télécharge</h3>
+            <p>Choisis ta machine : Windows, Mac ou Linux.</p>
+          </li>
+          <li class="step reveal">
+            <span class="step__num" aria-hidden="true">2</span>
+            <h3>Ouvre</h3>
+            <p>Lance le fichier téléchargé, c'est prêt.</p>
+          </li>
+          <li class="step reveal">
+            <span class="step__num" aria-hidden="true">3</span>
+            <h3>Crée ton look</h3>
+            <p>Choisis un perso et amuse-toi !</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- 5. RAPPEL DU TÉLÉCHARGEMENT -->
+    <section class="section" aria-labelledby="rappel-titre">
+      <div class="wrap">
+        <div class="cta reveal">
+          <span class="sparkle c1" aria-hidden="true">✦</span>
+          <span class="sparkle c2" aria-hidden="true">♡</span>
+          <h2 id="rappel-titre">Prête, prêt ? À toi de jouer !</h2>
+          <div class="dl" data-dl>
+            <!-- Liens et tailles : voir RELEASE dans main.js. Ce lien Windows sert si JavaScript est coupé. -->
+            <a class="btn-dl btn-dl--light" href="https://github.com/elisalien/pangya-closet/releases/download/v1.2.0/Pangya-Closet-Setup-1.2.0.exe" download data-dl-btn>
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M11 3h2v10.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6zM5 19h14v2H5z"/></svg>
+              <span data-dl-label>Télécharger pour Windows</span>
+            </a>
+            <p class="dl__meta" data-dl-meta>Version 1.2.0 · 176 Mo · Windows 10 et 11</p>
+            <div class="dl__pick" role="group" aria-label="Choisis ta machine" hidden>
+              <span class="dl__pick-label" aria-hidden="true">Ma machine :</span>
+              <button type="button" data-os="win" aria-pressed="true">Windows</button>
+              <button type="button" data-os="mac" aria-pressed="false">Mac</button>
+              <button type="button" data-os="linux" aria-pressed="false">Linux</button>
+            </div>
+            <p class="dl__alt" data-dl-alt></p>
+            <noscript><p class="dl__alt">Aussi pour
+              <a href="https://github.com/elisalien/pangya-closet/releases/download/v1.2.0/Pangya-Closet-1.2.0-mac-arm64.dmg">Mac (puce Apple)</a> ·
+              <a href="https://github.com/elisalien/pangya-closet/releases/download/v1.2.0/Pangya-Closet-1.2.0-mac-x64.dmg">Mac Intel</a> ·
+              <a href="https://github.com/elisalien/pangya-closet/releases/download/v1.2.0/Pangya-Closet-1.2.0-linux-x86_64.AppImage">Linux</a> ·
+              <a href="https://github.com/elisalien/pangya-closet/releases/download/v1.2.0/Pangya-Closet-arm64-Setup-1.2.0.exe">Windows ARM</a></p></noscript>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 6. PIED DE PAGE -->
+  <footer class="footer">
+    <div class="wrap">
+      <p>Projet fan non officiel, sans lien avec les éditeurs de PangYa.</p>
+      <p><a href="https://github.com/elisalien/pangya-closet/issues">Me contacter</a></p>
+    </div>
+  </footer>
+
+  <!-- Image en grand -->
+  <dialog class="lightbox" aria-label="Look en grand">
+    <button class="lightbox__close" type="button" aria-label="Fermer">×</button>
+    <video muted loop playsinline></video>
+  </dialog>
+
+  <script src="main.js" defer></script>
+</body>
+</html>
