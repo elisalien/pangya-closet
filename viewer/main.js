@@ -792,6 +792,81 @@ function loadTexture(path) {
   return tex;
 }
 
+// What of a hair texture is not hair, read across its colourways (name-NN.jpg, NN = 01, 02...):
+// the game repaints the strands for each colour but keeps the skin painted around them
+// (hairline, nape, parting) and the accessories drawn in the texture the same. RGBA texture,
+// rgb = that constant colour (sRGB), a = constant share of the texel (0 = strand, 1 = painted
+// once for all colourways, between = a strand fading into it). Colour tests alone cannot tell a
+// peach-blond strand from the skin (Cecilia, Nell): their pale strands stayed untinted, in
+// blotches. on = 0 until it is read, and for a texture with fewer than 3 colourways (the
+// shader then falls back on its colour tests).
+const hairFixCache = new Map();
+let hairFixGroups = null;
+const hairFixBlank = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+hairFixBlank.needsUpdate = true;
+const hairFixGroup = (p) => { const m = /^(.*)-\d{2}(\.\w+)$/.exec((p || '').toLowerCase()); return m ? m[1] + '-##' + m[2] : null; };
+function hairFixFor(path) {
+  const g = hairFixGroup(path);
+  if (!g) return null;
+  if (hairFixCache.has(g)) return hairFixCache.get(g);
+  const fix = { tex: { value: hairFixBlank }, on: { value: 0 } };
+  hairFixCache.set(g, fix);
+  if (!hairFixGroups) {
+    hairFixGroups = new Map();
+    for (const e of Object.values(manifest.textures || {})) {
+      const f = Array.isArray(e) ? e[0] : e, k = hairFixGroup(f);
+      if (!k) continue;
+      if (!hairFixGroups.has(k)) hairFixGroups.set(k, new Set());
+      hairFixGroups.get(k).add(f);
+    }
+  }
+  const files = [...(hairFixGroups.get(g) || [])].sort().slice(0, 12);
+  if (files.length < 3) return fix;
+  (async () => {
+    const bmps = await Promise.all(files.map(async (f) => {
+      try { return await createImageBitmap(await (await fetch(url(f))).blob(), { colorSpaceConversion: 'none' }); } catch { return null; }
+    }));
+    const ok = bmps.filter(Boolean);
+    const S = Math.min(256, Math.max(...ok.map((b) => b.width)));
+    if (ok.length < 3 || !isFinite(S)) return;
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    const px = ok.map((b) => { ctx.clearRect(0, 0, S, S); ctx.drawImage(b, 0, 0, S, S); b.close(); return ctx.getImageData(0, 0, S, S).data; });
+    const n = px.length, N = S * S, med = new Uint8Array(N * 3), rs = new Float32Array(N);
+    const vals = new Float32Array(n), dev = new Float32Array(n);
+    const median = (a) => { const s = Array.from(a).sort((x, y) => x - y); return n % 2 ? s[n >> 1] : (s[n / 2 - 1] + s[n / 2]) / 2; };
+    for (let i = 0; i < N; i++) {
+      const M = [0, 1, 2].map((ch) => { for (let v = 0; v < n; v++) vals[v] = px[v][i * 4 + ch]; return median(vals); });
+      for (let v = 0; v < n; v++) dev[v] = Math.max(Math.abs(px[v][i * 4] - M[0]), Math.abs(px[v][i * 4 + 1] - M[1]), Math.abs(px[v][i * 4 + 2] - M[2])) / 255;
+      // spread of the colourways around their median, relative to the brightness (dark
+      // strands differ less in absolute terms between colourways than light ones)
+      rs[i] = median(dev) / (0.08 + (0.299 * M[0] + 0.587 * M[1] + 0.114 * M[2]) / 255);
+      med.set(M.map(Math.round), i * 3);
+    }
+    // typical spread of a strand: the upper quartile of the texture
+    const ref = Float32Array.from(rs).sort()[Math.floor(N * 0.75)];
+    if (!(ref > 0.05)) return; // colourways that barely differ: nothing to learn
+    const out = new Uint8Array(N * 4);
+    let still = 0;
+    for (let i = 0; i < N; i++) {
+      const m = 1 - Math.min(Math.max((rs[i] / ref - 0.08) / 0.37, 0), 1);
+      out.set([med[i * 3], med[i * 3 + 1], med[i * 3 + 2], Math.round(m * 255)], i * 4);
+      if (m > 0.5) still++;
+    }
+    // colourways that change only a small part (an accessory's colours): not hair colourways
+    if (still > 0.85 * N) return;
+    const t = new THREE.DataTexture(out, S, S);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.magFilter = t.minFilter = THREE.LinearFilter;
+    t.needsUpdate = true;
+    fix.tex.value = t;
+    fix.on.value = 1;
+    markDirty();
+  })().catch((err) => console.warn('variantes de coiffure non lues', g, err));
+  return fix;
+}
+
 // texture name in a model or in Part.iff -> [file, mask]
 function findTexture(name, folder) {
   if (!name) return null;
@@ -1272,7 +1347,10 @@ function addTint(material, key, iris, nail) {
     }
     if (match) sh.uniforms.uMatch = match;
     if (oskin) sh.uniforms.uOwnerSkin = oskin;
-    if (key === 'hair') Object.assign(sh.uniforms, { uHairSkinN: hairSkinN, uHairSkinK: hairSkinK, uFaceRef: skinTone.faceRef });
+    if (key === 'hair') {
+      const hf = material.userData.hairFix || { tex: { value: hairFixBlank }, on: { value: 0 } };
+      Object.assign(sh.uniforms, { uHairSkinN: hairSkinN, uHairSkinK: hairSkinK, uFaceRef: skinTone.faceRef, uHairFix: hf.tex, uHairFixOn: hf.on });
+    }
     sh.uniforms.uTint = t.color;
     // a printed piece (custom T-shirt, printed game top) never takes the garment tint
     sh.uniforms.uTintAmt = { get value() { return material.userData.noTint ? 0 : t.amount.value; } };
@@ -1476,7 +1554,7 @@ vec3 skinEdgeDelta(vec3 c, vec3 avgF) {
 `
       + (match ? 'uniform vec4 uMatch;\n' : '')
       + (oskin ? 'uniform vec4 uOwnerSkin;\n' : '')
-      + (key === 'hair' ? 'uniform mat4 projectionMatrix;\nvarying vec3 vHairView;\nuniform vec3 uHairSkinN;\nuniform float uHairSkinK;\nuniform vec3 uFaceRef;\nfloat gSkinN = 0.0;\n' : '')
+      + (key === 'hair' ? 'uniform mat4 projectionMatrix;\nvarying vec3 vHairView;\nuniform vec3 uHairSkinN;\nuniform float uHairSkinK;\nuniform vec3 uFaceRef;\nfloat gSkinN = 0.0;\nuniform sampler2D uHairFix;\nuniform float uHairFixOn;\nfloat gHairAcc = 0.0;\n' : '')
       + (nail ? 'uniform sampler2D uNail;\nuniform vec3 uPolish;\nuniform float uPolishAmt;\n' : '')
       + (iris ? 'uniform sampler2D uIris;\nuniform float uIrisPx;\nuniform vec3 uEyeA;\nuniform float uEyeAAmt;\nuniform vec3 uEyeB;\nuniform float uEyeBAmt;\nvarying float vSideX;\n'
         + 'uniform sampler2D uIrisArt;\nuniform float uIrisOn;\nuniform vec4 uIrisEll[2];\nuniform float uIrisLid;\nuniform vec3 uIrisBase;\nuniform vec3 uIrisAccent;\nuniform float uIrisAccentAmt;\n' + IRIS_GLSL : '')
@@ -1572,7 +1650,17 @@ vec3 skinEdgeDelta(vec3 c, vec3 avgF) {
             }
           }
           sw = max(sw, hairSkin);
-        
+          // the colourways tell it (hairFixFor): their constant part is skin when skin-coloured,
+          // else an accessory painted in the texture, which keeps its own colour; the rest is
+          // hair, whatever its colour. Replaces the colour tests above.
+          if (uHairFixOn > 0.5) {
+            vec4 hf = texture2D(uHairFix, vMapUv);
+            float skK = skinWeightR(hf.rgb, true, refT);
+            hairSkin = hf.a * skK;
+            gHairAcc = hf.a * (1.0 - skK);
+            swBase = 0.0;
+            sw = hairSkin;
+          }
         }
         #endif` : ''}
         float l = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
@@ -1652,7 +1740,7 @@ vec3 skinEdgeDelta(vec3 c, vec3 avgF) {
           gSkinN = smoothstep(0.3, 0.7, max(swBase, hairSkin));
         }` : ''}
         // hair / clothing tints leave the skin patches of their texture alone
-        diffuseColor.rgb = mix(diffuseColor.rgb, o, ${match ? 'max(uTintAmt, uMatch.a)' : 'uTintAmt'} * ${skinTex ? '1.0' : key === 'hair' ? '(1.0 - swBase)' : '(1.0 - sw)'});
+        diffuseColor.rgb = mix(diffuseColor.rgb, o, ${match ? 'max(uTintAmt, uMatch.a)' : 'uTintAmt'} * ${skinTex ? '1.0' : key === 'hair' ? '(1.0 - swBase) * (1.0 - gHairAcc)' : '(1.0 - sw)'});
         ${tightsTex ? `
         #ifdef USE_MAP
         // tights texel T = skin S * (1 - a) + thread * a. The original skin S (same UV, the skin
@@ -1751,7 +1839,7 @@ vec3 skinEdgeDelta(vec3 c, vec3 avgF) {
           // below the hairline took the hair colour, a dark or tinted glow down the neck) nor the
           // back of the ears (the widest parts of the face model)
             * smoothstep(0.12, 0.3, (dot(vBindPos, uScalpU) - uScalp.z) / max(uScalp.w - uScalp.z, 1e-3))
-            * (1.0 - smoothstep(uScalpB.z * 0.72, uScalpB.z * 0.82, abs(vBindPos.x)));
+            * (1.0 - smoothstep(uScalpB.z * 0.58, uScalpB.z * 0.7, abs(vBindPos.x)));
           // the inside of the face mask, seen through the open back of the skull (Kooh): the
           // face's own front would show from behind, eyes and all
           if (!gl_FrontFacing) ws = 1.0;
@@ -1809,6 +1897,7 @@ function makeMaterial(texName, folder, match = null, oskin = null) {
   if (match && tintKey(texName) === 'skin') match = null;
   if (match) m.userData.match = match;
   if (oskin) m.userData.ownerSkin = oskin;
+  if (found && (match || tintKey(texName) === 'hair')) m.userData.hairFix = hairFixFor(found[0]);
   addTint(m, match ? 'hair' : tintKey(texName), irisMask(texName, folder), nailMask(texName, folder));
   return m;
 }
@@ -6515,7 +6604,7 @@ function faceFrames(folder, tex) {
       const bytes = await fetch(url(found[0])).then((r) => (r.ok ? r.arrayBuffer() : null));
       if (!bytes) return null;
       if (!blink.worker) {
-        blink.worker = new Worker(new URL('./faces.js?v=10', import.meta.url));
+        blink.worker = new Worker(new URL('./faces.js?v=12', import.meta.url));
         blink.worker.onmessage = (e) => { const j = blink.jobs.get(e.data.id); blink.jobs.delete(e.data.id); j?.(e.data); };
       }
       const id = ++blink.id;

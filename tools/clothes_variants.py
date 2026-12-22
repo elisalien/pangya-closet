@@ -696,15 +696,8 @@ def skin_like(rgb, ref, loose=False):
     rl = ref.sum()
     l = lum[..., 0]
     if loose:
-        # also the skin's hue at a lower saturation: pale highlights, skin fading into the grey
-        # left around the UV islands
-        def hue(c):
-            return np.degrees(np.arctan2(np.sqrt(3) * (c[..., 1] - c[..., 2]), 2 * c[..., 0] - c[..., 1] - c[..., 2]))
-        mx, mn = rgb.max(-1), rgb.min(-1)
-        sat = (mx - mn) / np.maximum(mx, 1e-4)
-        dh = np.abs((hue(rgb) - hue(ref[None, None]) + 180) % 360 - 180)
-        return (((np.linalg.norm(ch - rch, axis=-1) < 0.07) | ((dh < 12) & (sat > 0.1)))
-                & (l > 0.3 * rl) & (l < 1.4 * rl))
+        # also the paler, darker or less clean skin of a patch's rim (blend with the fabric)
+        return (np.linalg.norm(ch - rch, axis=-1) < 0.06) & (l > 0.3 * rl) & (l < 1.35 * rl)
     return (np.linalg.norm(ch - rch, axis=-1) < 0.035) & (l > 0.45 * rl) & (l < 1.15 * rl)
 
 
@@ -716,8 +709,14 @@ def skin_area(rgb, mask, ref):
     core = mask & skin_like(rgb, ref)
     if not core.any():
         return core
+    # only solid skin is cleaned up: cream or beige fabric next to a pale skin passes the colour
+    # test in scattered texels, and filling around those took whole garments for skin (Lucia's
+    # cream shirt and corset). Solid: what survives an opening, and the skin texels around it.
+    solid = ndimage.binary_dilation(ndimage.binary_opening(core, iterations=2), iterations=2) & core
+    if not solid.any():
+        return core
     # the rim: texels of a skin-like colour next to the patch (blend of skin and fabric)
-    s = ndimage.binary_dilation(core, iterations=4, mask=mask & skin_like(rgb, ref, loose=True)) | core
+    s = ndimage.binary_dilation(solid, iterations=4, mask=mask & skin_like(rgb, ref, loose=True)) | solid
     # one-texel notches along the edge
     s |= ndimage.binary_closing(s, iterations=1) & mask
 
@@ -741,7 +740,8 @@ def skin_area(rgb, mask, ref):
     if k:
         sizes = ndimage.sum(s, lab, range(1, k + 1))
         s &= ~np.isin(lab, 1 + np.flatnonzero(sizes < 8))
-    return s
+    # scattered skin-coloured texels away from the solid skin stay as the strict test says
+    return s | core
 
 
 _skin = {}
@@ -779,8 +779,19 @@ class Fabric:
         rgb = np.asarray(img.convert("RGB").resize((TEX, TEX), Image.LANCZOS), np.float64) / 255
         self.uv = mask
         m = mask & ~skin_area(rgb, mask, skin)
+        # a piece that is almost all skin keeps the strict test's few fabric texels
+        if m.sum() < 50:
+            m = mask & ~skin_like(rgb, skin)
         if m.sum() < 50:
             m = mask
+        # skin texels the strict test misses (the patch's rim, blending into the old fabric;
+        # specks and highlights inside it) are repainted as plain skin at their own brightness:
+        # left as they were, the viewer's skin tone missed them too, a pale rim on a dark skin
+        if skin is not None:
+            rim = mask & ~m & ~skin_like(rgb, skin)
+            lw = np.array([0.299, 0.587, 0.114])
+            k = np.clip((rgb @ lw) / max(skin @ lw, 1e-3), 0.6, 1.1)
+            rgb = np.where(rim[..., None], np.clip(skin * k[..., None], 0, 1), rgb)
         self.rgb, self.mask = rgb, m
         L = rgb @ np.array([0.299, 0.587, 0.114])
         self.L = L

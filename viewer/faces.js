@@ -404,13 +404,14 @@ const boxed = (p, r) => p.map((_, i) => { let v = 0; for (let d = -r; d <= r; d+
 const medianed = (p, r) => p.map((_, i) => percentile(p.slice(Math.max(0, i - r), i + r + 1), 50));
 
 // The lids, as the game drew the eye: the upper lash line itself (its own pixels: weight, colour,
-// outer flick) slides down column by column, the skin of the lid following it, until it lies on
-// the lower contour of the eye. The corners and the lower contour stay put and the iris is cut
-// from the top. For the faces of OWN_LASH: a narrow, angular eye under a heavy lash line (Kaz),
+// outer flick) slides down column by column, the skin above the eye stretched after it (its own
+// shading: a lid of filled-in skin stood out as a pale ring). The corners and the lower contour
+// stay put and the iris is cut from the top. It stops on a gentle arc from corner to corner,
+// above the lower contour (a deep bowl on Kaz), where the skin of the lower lid comes up to it. For the faces of OWN_LASH: a narrow, angular eye under a heavy lash line (Kaz),
 // which the ribbon of eyelidLayers thinned to a stroke. On the other faces the lash line could
 // not be told from the iris or the corners well enough (broken or missing bands).
-// iu, irx: centre and half width of the iris, in px
-function eyelidSlide(a, fill, m, extra, iu, irx) {
+// iu, irx: centre and half width of the iris, in px; outerRight: the outer corner is on the right
+function eyelidSlide(a, fill, m, extra, iu, irx, outerRight) {
   let x0 = W, x1 = -1;
   const top = new Float64Array(W).fill(NaN), bot = new Float64Array(W).fill(NaN), hi = new Float64Array(W).fill(NaN);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -454,58 +455,87 @@ function eyelidSlide(a, fill, m, extra, iu, irx) {
   ca = Math.min(ca, thin); cb = Math.min(cb, thin);
   let band = runs.map((r, k) => Math.min(r, ca + (cb - ca) * Math.min(1, Math.max(0, (k - ia) / Math.max(1, ib - ia)))));
   band = boxed(band, 2).map((v, k) => Math.max(0, Math.min(v, bf[k] - ts[k])));
-  // how far each column of the lash line goes down: onto the lower contour, flattened to a
-  // gentle arc from corner to corner (the lower contour of a round eye is a deep bowl), and not
-  // at all at the very corners
-  const chord = (k) => bf[0] + (bf[n - 1] - bf[0]) * k / Math.max(1, n - 1);
-  const sag = 0.2 * n / Math.max(1, ...bf.map((v, k) => v - chord(k)));
-  const drop = band.map((v, k) => {
-    const rest = chord(k) + (bf[k] - chord(k)) * Math.min(0.8, sag);
-    const e = Math.min(1, Math.min(k, n - 1 - k) / 5);
-    return Math.max(0, rest - (ts[k] + v)) * e * e * (3 - 2 * e);
-  });
-  // what goes down with it starts above the lash line: its soft fringe and the lash tips
+  // where the lids meet: a gentle arc from corner to corner, half of the way down to the lower
+  // contour at most (on the lower contour itself the closed eye was a deep bowl). Where the lash
+  // line is already lower (towards a corner) it stays where it is
+  const ya = (tf[0] + bf[0]) / 2, yz = (tf[n - 1] + bf[n - 1]) / 2;
+  const chord = (k) => ya + (yz - ya) * k / Math.max(1, n - 1);
+  const sag = Math.min(0.5, 0.13 * n / Math.max(1, ...bf.map((v, k) => v - chord(k))));
+  const meet = boxed(band.map((v, k) => Math.max(chord(k) + (bf[k] - chord(k)) * sag, ts[k] + v)), 2);
+  // the lower contour as drawn
+  const bs = boxed(medianed(xr.map((x, k) => (Number.isNaN(bot[x]) ? bf[k] : bot[x])), 5), 1);
+  // not at the very corners (less so closed: nothing of the eye must be left)
+  const ends = (k, w) => { const e = Math.min(1, Math.min(k, n - 1 - k) / w); return e * e * (3 - 2 * e); };
+  // what goes down with the lash line starts above it: its soft fringe and the lash tips
   const head = xr.map((_, k) => {
     let v = ts[k];
     for (let d = -2; d <= 2; d++) { const h = hi[xr[Math.min(n - 1, Math.max(0, k + d))]]; if (h < v) v = h; }
-    return v - 2;
+    return v - 4;
   });
-  // closed, skin takes the whole eye and fades out around it (its soft fringe stayed behind as a
-  // ghost outline); the lash line is laid over it
-  const region = dilate(m, 5, 5), cover = gauss(Float32Array.from(dilate(m, 7, 7)), 1, 1.2);
+  // a column of the texture, between two rows
+  const at = (x, y, c) => { const yf = Math.min(H - 2, Math.max(0, Math.floor(y))), f = Math.min(1, Math.max(0, y - yf)); return a[(yf * W + x) * 3 + c] * (1 - f) + a[((yf + 1) * W + x) * 3 + c] * f; };
+  // px: skin stretched over the upper lid, soft fringe under the eye, how far under the eye the
+  // skin of the risen lower lid reaches (over the faint outside of the lower contour and the
+  // small marks under the eye, which stayed behind as a ghost of the open eye)
+  const SKIN = 6, FRINGE = 4, UNDER = 10;
+  // the fold left where the lash line was: one smooth curve (the lash line itself is angular)
+  const ks = xr.map((_, k) => k), foldY = polyfitEval(ks, ts, 2, ks);
+  // towards the inner corner the closed lash line thins to a point (left whole, it ended on a
+  // blunt cut with stray lash pixels beside it)
+  const thinned = (k) => { const q = Math.min(1, (outerRight ? k : n - 1 - k) / 8); return 0.15 + 0.85 * q * q * (3 - 2 * q); };
   const layers = [];
   for (const t of CLOSURES) {
     const alpha = new Float32Array(NP), rgb = new Float32Array(NP * 3), sil = new Uint8ClampedArray(NP * 4);
-    if (t >= 1) for (let i = 0; i < NP; i++) if (cover[i] > 0.01) {
-      alpha[i] = region[i] ? 1 : cover[i]; sil[i * 4 + 3] = region[i] * 255;
-      for (let c = 0; c < 3; c++) rgb[i * 3 + c] = fill[i * 3 + c];
+    // the lower lid comes up to meet it (on Kaz the lash line has little way to go: most of the
+    // eye hangs under it): skin over the bottom of the eye, fading out all around (a hard edge,
+    // or a narrow one, read as a pale outline). Nearly shut, it closes on the lash line: a
+    // sliver of iris showed between the two
+    const low = new Uint8Array(NP), up = t ** 1.3, near = t >= 0.85, cut = new Float64Array(n);
+    xr.forEach((x, k) => {
+      const e = ends(k, 5), lo = bs[k] + FRINGE, full = Math.max(0, meet[k] - (ts[k] + band[k])) * e;
+      const yb = ts[k] + band[k] + full * t;
+      let y0 = lo - Math.max(0, lo - (ts[k] + band[k] + full)) * up * e;
+      if (near) { cut[k] = band[k] * (1 - thinned(k)); y0 = Math.min(y0, yb) - cut[k]; }
+      const y1 = lo + UNDER * up * e;
+      if (y1 - y0 >= 0.5) for (let y = Math.max(0, Math.round(y0)); y < Math.min(H, y1); y++) low[y * W + x] = 1;
+    });
+    if (near) { // and past the inner corner, over its soft end
+      const k = outerRight ? 0 : n - 1, s = outerRight ? -1 : 1;
+      for (let j = 1; j <= 5; j++) {
+        const x = xr[k] + s * j;
+        if (x >= 0 && x < W) for (let y = Math.max(0, Math.round(ts[k] + band[k] * 0.15)); y < Math.min(H, bs[k] + FRINGE + UNDER); y++) low[y * W + x] = 1;
+      }
+    }
+    const wide = dilate(low, 5, 1), soft = gauss(Float32Array.from(wide), 1, 2.0);
+    for (let i = 0; i < NP; i++) if (soft[i] > 0.02) {
+      alpha[i] = 1; sil[i * 4 + 3] = wide[i] * 255;
+      for (let c = 0; c < 3; c++) rgb[i * 3 + c] = fill[i * 3 + c] * soft[i] + a[i * 3 + c] * (1 - soft[i]);
     }
     xr.forEach((x, k) => {
-      const d = drop[k] * t, y0 = head[k], yb = ts[k] + band[k] + d;
-      if (d < 0.05 && t < 1) return; // the corners stay as they are
-      // the fold left where the lash line was, once it has gone down by its own thickness
-      const fold = 0.4 * Math.min(1, d / (band[k] + 1)) * Math.sin(Math.PI * k / Math.max(1, n - 1)) ** 0.5;
-      for (let y = Math.max(0, Math.floor(y0)); y < Math.min(H, yb + 3); y++) {
-        const i = y * W + x;
-        if (y < y0 + d) { // the skin of the lid
-          const w = fold * Math.max(0, 1 - Math.abs(y + 0.5 - ts[k]) / 1.3);
-          alpha[i] = Math.min(1, (y - y0 + 1) / 4);
-          for (let c = 0; c < 3; c++) rgb[i * 3 + c] = fill[i * 3 + c] * (1 - w) + (0.6 * fill[i * 3 + c] + 0.4 * col[c]) * w;
-          sil[i * 4 + 3] = 255;
-        } else if (y < yb) { // the lash line, brought down
-          const ys = y - d, ya = Math.floor(ys), f = ys - ya, p = ya * W + x, q = Math.min(H - 1, ya + 1) * W + x;
-          const al = Math.min(1, yb - y), under = t >= 1 ? 1 - al : 0; // closed: its lower edge is on skin
-          alpha[i] = al + under;
-          for (let c = 0; c < 3; c++) rgb[i * 3 + c] = (a[p * 3 + c] * (1 - f) + a[q * 3 + c] * f) * (1 - under) + fill[i * 3 + c] * under;
-          sil[i * 4 + 3] = Math.round(alpha[i] * 255);
-        } else if (t < 1) { // its shadow on the eye. Not in the silhouette: the drawn iris (iris styles) goes on under it
+      const d = Math.max(0, meet[k] - (ts[k] + band[k])) * t * ends(k, 5), yb = ts[k] + band[k] + d; // lash line: down by d, to yb
+      const y0 = head[k], set = (y, v) => { const i = y * W + x; alpha[i] = 1; sil[i * 4 + 3] = 255; for (let c = 0; c < 3; c++) rgb[i * 3 + c] = v(c); };
+      if (d < 0.05) return; // the corners stay as they are
+      // a thin line in the lash colour, faint, fading out towards both ends
+      const fold = 0.2 * Math.min(1, d / (band[k] + 1)) * Math.max(0, Math.sin(Math.PI * k / Math.max(1, n - 1))) ** 2;
+      const ye = yb - cut[k]; // the lower edge of the lash line
+      for (let y = Math.max(0, Math.floor(y0 - SKIN)); y < Math.min(H, yb + 3); y++) {
+        const i = y * W + x, under = (c) => (alpha[i] ? rgb[i * 3 + c] : a[i * 3 + c]);
+        if (y < y0 + d) { // the upper lid: the skin above the eye stretched down (its own shading, no seam)
+          const w = fold * Math.max(0, 1 - Math.abs(y + 0.5 - foldY[k]) / 1.1);
+          set(y, (c) => at(x, y0 - SKIN + (y - (y0 - SKIN)) * SKIN / (SKIN + d), c) * (1 - w) + col[c] * w);
+          if (y < y0) sil[i * 4 + 3] = 0;
+        } else if (y < ye) { // the lash line, brought down; its lower edge antialiased over what is under it
+          const al = Math.min(1, ye - y), u = [under(0), under(1), under(2)];
+          set(y, (c) => at(x, y - d, c) * al + u[c] * (1 - al));
+        } else if (!near && y >= yb) { // its shadow on the eye, not on the skin of the lower lid. Not in the silhouette: the drawn iris (iris styles) goes on under it
+          const f = 0.84 + 0.16 * (y - yb) / 3, g = f + (1 - f) * soft[i], u = [under(0), under(1), under(2)];
           alpha[i] = 1;
-          for (let c = 0; c < 3; c++) rgb[i * 3 + c] = a[i * 3 + c] * (0.84 + 0.16 * (y - yb) / 3);
+          for (let c = 0; c < 3; c++) rgb[i * 3 + c] = u[c] * g;
         }
       }
     });
-    // the lid's silhouette (lid and lash line, not the soft shadow under them): the viewer cuts
-    // the iris mask by it
+    // sil: the lids' silhouette (lids and lash line, not the soft shadow under them): the viewer
+    // cuts the iris mask by it
     const out = new Uint8ClampedArray(NP * 4);
     for (let i = 0; i < NP; i++) {
       for (let c = 0; c < 3; c++) out[i * 4 + c] = rgb[i * 3 + c];
@@ -603,18 +633,29 @@ async function build(folder, bytes, eyes) {
   }
   const at = MOUTH_AT[folder], mouthMirrored = mirrored && !at;
   const mm = mouthMask(a, skin, at ? at[0] : cu, eyes.reduce((s, e) => s + e[1], 0) / eyes.length, mouthMirrored, at ? at[1] : MOUTH_V[folder]);
-  // wide around the eyes: the lids' skin fades out well past them (eyelidLayers). Less so under
-  // a lash line brought down (eyelidSlide): the lid keeps more of the shading around the eye
-  const hw = OWN_LASH.has(folder) ? 11 : 17, hole = dilate(marks, hw, hw);
+  // wide around the eyes: the lids' skin fades out well past them (eyelidLayers)
+  const hole = dilate(marks, 17, 17);
   if (mm) { const mh = dilate(mm, 7, 7); for (let i = 0; i < NP; i++) hole[i] |= mh[i]; }
   const dark = new Uint8Array(NP);
   for (let i = 0; i < NP; i++) dark[i] = isMark(a, skin, i) ? 1 : 0;
+  // and the small marks under an eye whose lower lid comes up over them (eyelidSlide): only
+  // them, the shading of the cheek around them is kept
+  if (OWN_LASH.has(folder)) {
+    const under = new Uint8Array(NP);
+    for (const [m] of masks) {
+      let x0 = W, x1 = -1, y1 = -1;
+      for (let i = 0; i < NP; i++) if (m[i]) { const x = i % W, y = (i / W) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y > y1) y1 = y; }
+      for (let y = Math.max(0, y1 - 12); y <= Math.min(H - 1, y1 + 16); y++) for (let x = Math.max(0, x0 - 4); x <= Math.min(W - 1, x1 + 4); x++) under[y * W + x] = dark[y * W + x];
+    }
+    const uh = dilate(under, 7, 7);
+    for (let i = 0; i < NP; i++) hole[i] |= uh[i];
+  }
   let fill = fillHoles(a, hole, dilate(dark, 5, 5));
   const soft = gauss(fill, 3, 2.0);
   fill = fill.map((v, k) => (hole[(k / 3) | 0] ? soft[k] : v));
   let eyeLayers = null;
   for (const [m, extra, u, rx] of masks) {
-    const ls = OWN_LASH.has(folder) ? eyelidSlide(a, fill, m, extra, u * W, rx * W) : eyelidLayers(a, fill, m, extra, mirrored ? true : u > cu);
+    const ls = OWN_LASH.has(folder) ? eyelidSlide(a, fill, m, extra, u * W, rx * W, mirrored ? true : u > cu) : eyelidLayers(a, fill, m, extra, mirrored ? true : u > cu);
     eyeLayers = eyeLayers ? eyeLayers.map(([l1, s1], k) => {
       const [l2, s2] = ls[k];
       for (let i = 0; i < NP; i++) {
