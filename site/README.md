@@ -60,5 +60,5 @@ le lien Windows des deux boutons et les liens du `<noscript>`.
 
 ## Spout
 
-La carte « Sortie Spout » précise qu'elle demande la version code source : l'app de bureau cache
-la sortie Spout (elle a besoin de `tools/serve.py`, et Spout n'existe que sous Windows). Retirer la note le jour où l'app l'aura.
+La carte « Sortie Spout » précise qu'elle marche sous Windows seulement : depuis la version 1.4.0, l'app
+Windows x64 l'inclut (pas la version ARM, ni Mac, ni Linux).

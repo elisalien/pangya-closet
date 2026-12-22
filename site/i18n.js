@@ -33,7 +33,7 @@ window.I18N = {
     x2p: 'Your character talks with your voice. With a webcam, it moves its chest and arms like you.',
     x3h: 'Live Spout output',
     x3p: 'Send your character live to OBS, Resolume or TouchDesigner, with a transparent background if you want.',
-    x3note: 'Windows only, with the <a href="https://github.com/elisalien/pangya-closet">source code version</a>. Not in the app yet.',
+    x3note: 'Windows only (standard PC, not ARM).',
     stepsTitle: 'How it works',
     s1h: 'Download',
     s1p: 'Choose your computer: Windows, Mac or Linux.',

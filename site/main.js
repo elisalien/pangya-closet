@@ -6,23 +6,23 @@
 
   // ---------- Téléchargement ----------
   // Nouvelle version : changer seulement ce bloc (et le lien Windows de secours dans index.html).
-  var BASE = 'https://github.com/elisalien/pangya-closet/releases/download/v1.2.0/';
+  var BASE = 'https://github.com/elisalien/pangya-closet/releases/download/v1.4.0/';
   var RELEASE = {
-    version: '1.2.0',
+    version: '1.4.0',
     // tailles en Mo ; les textes (configuration requise, question du lien secondaire) sont dans i18n.js, DL
     win: {
       name: 'Windows',
-      main: { file: 'Pangya-Closet-Setup-1.2.0.exe', size: 176 },
-      alt: { file: 'Pangya-Closet-arm64-Setup-1.2.0.exe', size: 170 }
+      main: { file: 'Pangya-Closet-Setup-1.4.0.exe', size: 178 },
+      alt: { file: 'Pangya-Closet-arm64-Setup-1.4.0.exe', size: 172 }
     },
     mac: {
       name: 'Mac',
-      main: { file: 'Pangya-Closet-1.2.0-mac-arm64.dmg', size: 211 },
-      alt: { file: 'Pangya-Closet-1.2.0-mac-x64.dmg', size: 218 }
+      main: { file: 'Pangya-Closet-1.4.0-mac-arm64.dmg', size: 218 },
+      alt: { file: 'Pangya-Closet-1.4.0-mac-x64.dmg', size: 224 }
     },
     linux: {
       name: 'Linux',
-      main: { file: 'Pangya-Closet-1.2.0-linux-x86_64.AppImage', size: 216 }
+      main: { file: 'Pangya-Closet-1.4.0-linux-x86_64.AppImage', size: 223 }
     }
   };
 
